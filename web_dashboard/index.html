@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI-NIDS | Live Network Intrusion Detection Dashboard</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <!-- Font Awesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css">
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <!-- Dark SOC Theme Stylesheet -->
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="soc-app-container">
+
+    <!-- =====================================================================
+         TOP NAVIGATION BAR
+         ===================================================================== -->
+    <header class="navbar">
+      <div class="nav-left">
+        <div class="logo-wrapper">
+          <div class="shield-icon-container">
+            <i class="fa-solid fa-shield-halved"></i>
+            <span class="ai-chip">AI</span>
+          </div>
+          <div class="brand-info">
+            <h1 class="brand-title">AI-NIDS <span>Monitor</span></h1>
+            <p class="brand-subtitle">Live TShark Bridge &amp; NSL-KDD Pipeline Dashboard</p>
+          </div>
+        </div>
+
+        <!-- Live Detections Header Indicator -->
+        <nav class="main-nav-tabs" aria-label="Main Navigation">
+          <button class="nav-tab active" data-view="live" style="cursor:default;">
+            <i class="fa-solid fa-satellite-dish"></i>
+            <span>Live Detections (<code>live_bridge.py</code>)</span>
+            <span class="tab-counter" id="navAlertBadge">0</span>
+          </button>
+        </nav>
+      </div>
+
+      <div class="nav-right">
+        <!-- Flask API Connection Status -->
+        <div class="source-status-box" id="backendStatusBox">
+          <span class="status-dot" id="backendStatusDot"></span>
+          <div class="source-meta">
+            <span class="source-label" id="backendStatusText">CHECKING API...</span>
+            <span class="source-sub" id="backendSubText">GET /api/detections (:5000)</span>
+          </div>
+        </div>
+
+        <!-- Live UTC Clock (Matching live_bridge.py timezone.utc) -->
+        <div class="clock-widget">
+          <div class="time-display" id="liveTime">00:00:00 UTC</div>
+          <div class="date-display" id="liveDate">YYYY-MM-DD (UTC)</div>
+        </div>
+      </div>
+    </header>
+
+    <!-- =====================================================================
+         CONTROL BAR
+         ===================================================================== -->
+    <section class="control-panel-section">
+      <div class="control-group left">
+        <button id="btnToggleMonitoring" class="btn btn-primary">
+          <i class="fa-solid fa-pause" id="toggleIcon"></i>
+          <span id="toggleText">Pause Polling</span>
+        </button>
+
+        <div class="select-wrapper">
+          <label for="dataSourceMode"><i class="fa-solid fa-plug"></i> Data Source:</label>
+          <select id="dataSourceMode" class="custom-select">
+            <option value="flask" selected>Live Flask API (127.0.0.1:5000 — Real Capture Only)</option>
+          </select>
+        </div>
+
+        <button id="btnClearTable" class="btn btn-secondary">
+          <i class="fa-solid fa-rotate-left"></i> Clear View
+        </button>
+
+        <button id="btnExportCsv" class="btn btn-export" title="Download Security Incident Report for Excel (.csv)">
+          <i class="fa-solid fa-file-csv"></i> Export CSV Report
+        </button>
+      </div>
+
+      <div class="control-group right">
+        <span class="simulation-label">Capture &amp; Storage (<code>live_bridge.py</code>):</span>
+        <code>INTERFACE = "Wi-Fi"</code>
+        <code>FLOW_TIMEOUT = 10.0s</code>
+        <code id="sqliteStatusBadge" class="db-badge"><i class="fa-solid fa-database"></i> SQLite: nids_logs.db (0)</code>
+      </div>
+    </section>
+
+    <!-- =====================================================================
+         VIEW 1: LIVE DETECTIONS (100% ALIGNED WITH live_bridge.py)
+         ===================================================================== -->
+    <main id="view-live" class="dashboard-view active">
+
+      <!-- Real-Time Security Alert Banner (Appears automatically when verdict === 'Attack') -->
+      <div class="live-alert-banner" id="liveAlertBanner" hidden>
+        <div class="alert-banner-left">
+          <span class="alert-pulse-icon">
+            <i class="fa-solid fa-triangle-exclamation"></i>
+          </span>
+          <div class="alert-banner-content">
+            <span class="alert-banner-title">SECURITY ALERT &mdash; HIGH SEVERITY ATTACK DETECTED</span>
+            <span class="alert-banner-details" id="liveAlertDetails">
+              From: <code>--</code> &rarr; To: <code>--</code> (<code>--</code>) | Confidence: <code>--%</code>
+            </span>
+          </div>
+        </div>
+        <div class="alert-banner-actions">
+          <button type="button" class="btn-alert-inspect" id="btnInspectLatestAttack">
+            <i class="fa-solid fa-magnifying-glass"></i> Inspect
+          </button>
+          <button type="button" class="btn-alert-dismiss" id="btnDismissAlert" title="Dismiss Alert">
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- 4 KPI Cards Computed Directly from /api/detections -->
+      <section class="kpi-grid">
+        <!-- KPI 1: Total Flows -->
+        <div class="kpi-card card-navy">
+          <div class="kpi-card-header">
+            <span class="kpi-title">Total Flows Analyzed</span>
+            <div class="kpi-icon-box">
+              <i class="fa-solid fa-network-wired"></i>
+            </div>
+          </div>
+          <div class="kpi-value-row">
+            <div class="kpi-value" id="kpiTotalFlows">0</div>
+            <span class="kpi-badge badge-navy" id="kpiDequeCount">0 / 50 in deque</span>
+          </div>
+          <div class="kpi-footer">
+            <div class="progress-bar-bg">
+              <div class="progress-bar-fill navy-fill" style="width: 100%;"></div>
+            </div>
+            <div class="kpi-mini-stats">
+              <span>Total Packets: <strong id="kpiTotalPackets">0</strong></span>
+              <span>Total Bytes: <strong id="kpiTotalBytes">0 B</strong></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- KPI 2: Normal Verdict Count -->
+        <div class="kpi-card card-slate">
+          <div class="kpi-card-header">
+            <span class="kpi-title">Normal Traffic (<code>verdict: Normal</code>)</span>
+            <div class="kpi-icon-box">
+              <i class="fa-solid fa-circle-check"></i>
+            </div>
+          </div>
+          <div class="kpi-value-row">
+            <div class="kpi-value" id="kpiNormalFlows">0</div>
+            <span class="kpi-badge badge-neutral" id="kpiNormalRatio">0.0%</span>
+          </div>
+          <div class="kpi-footer">
+            <div class="progress-bar-bg">
+              <div class="progress-bar-fill slate-fill" id="kpiNormalProgress" style="width: 0%;"></div>
+            </div>
+            <span class="kpi-subtext">Assigned <code>severity: "Low"</code> (<code>pred == 0</code>)</span>
+          </div>
+        </div>
+
+        <!-- KPI 3: Attack Verdict Count -->
+        <div class="kpi-card card-dark">
+          <div class="kpi-card-header">
+            <span class="kpi-title">Attack Detections (<code>verdict: Attack</code>)</span>
+            <div class="kpi-icon-box">
+              <i class="fa-solid fa-triangle-exclamation"></i>
+            </div>
+          </div>
+          <div class="kpi-value-row">
+            <div class="kpi-value" id="kpiAttackFlows">0</div>
+            <span class="kpi-badge badge-dark" id="kpiAttackRatio">0.0%</span>
+          </div>
+          <div class="kpi-footer">
+            <div class="progress-bar-bg">
+              <div class="progress-bar-fill dark-fill" id="kpiAttackProgress" style="width: 0%;"></div>
+            </div>
+            <span class="kpi-subtext">Assigned <code>severity: "High"</code> (<code>pred == 1</code>)</span>
+          </div>
+        </div>
+
+        <!-- KPI 4: Model & Mean Confidence -->
+        <div class="kpi-card card-navy">
+          <div class="kpi-card-header">
+            <span class="kpi-title">Classifier &amp; Mean Confidence</span>
+            <div class="kpi-icon-box">
+              <i class="fa-solid fa-brain"></i>
+            </div>
+          </div>
+          <div class="kpi-value-row">
+            <div class="kpi-value" id="kpiAvgConfidence">0.0%</div>
+            <span class="kpi-badge badge-navy" id="kpiModelName">Random Forest</span>
+          </div>
+          <div class="kpi-footer">
+            <span class="kpi-subtext">Computed via <code>model.predict_proba(row)</code> on <code>nids_pipeline.pkl</code></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Charts Section: Flow Timeline + Protocol Distribution -->
+      <section class="charts-section">
+        <div class="chart-card">
+          <div class="chart-header">
+            <div class="chart-title-group">
+              <h3><i class="fa-solid fa-chart-line"></i> Real-Time Flow Detections Over Time</h3>
+              <span class="chart-subtitle">Normal vs. Attack flow verdicts per interval (UTC)</span>
+            </div>
+            <div class="chart-legend-custom">
+              <span class="legend-item"><span class="dot dot-navy"></span> Normal (<code>pred=0</code>)</span>
+              <span class="legend-item"><span class="dot dot-slate"></span> Attack (<code>pred=1</code>)</span>
+            </div>
+          </div>
+          <div class="chart-body">
+            <canvas id="trafficThroughputChart"></canvas>
+          </div>
+        </div>
+
+        <div class="chart-card">
+          <div class="chart-header">
+            <div class="chart-title-group">
+              <h3><i class="fa-solid fa-chart-pie"></i> Protocol Distribution</h3>
+              <span class="chart-subtitle">Breakdown of <code>protocol</code> field (<code>TCP</code>, <code>UDP</code>, <code>ICMP</code>)</span>
+            </div>
+          </div>
+          <div class="chart-body doughnut-body">
+            <canvas id="protocolDistributionChart"></canvas>
+          </div>
+          <div class="doughnut-footer" id="protocolSummaryList"></div>
+        </div>
+      </section>
+
+      <!-- Exact Detections Table (Strictly the 13 Fields of detection_data in live_bridge.py) -->
+      <section class="alerts-section">
+        <div class="table-card">
+          <div class="table-card-header">
+            <div class="table-title-group">
+              <div class="title-with-badge">
+                <h3><i class="fa-solid fa-table-list"></i> Live Detections Table (<code>GET /api/detections</code>)</h3>
+                <span class="live-counter" id="liveAlertCounter">0 items</span>
+              </div>
+              <p class="table-subtitle">Displays the exact 13 fields returned by <code>classify()</code> in <code>live_bridge.py</code></p>
+            </div>
+
+            <div class="table-filters">
+              <div class="search-box">
+                <i class="fa-solid fa-magnifying-glass"></i>
+                <input type="text" id="filterInput" placeholder="Filter by source, target, port, protocol...">
+              </div>
+
+              <div class="filter-buttons">
+                <button class="filter-pill active" data-filter="all">All</button>
+                <button class="filter-pill" data-filter="Attack">Attack (High)</button>
+                <button class="filter-pill" data-filter="Normal">Normal (Low)</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="table-responsive full-table">
+            <table class="soc-table" id="alertsTable">
+              <thead>
+                <tr>
+                  <th><code>id</code></th>
+                  <th><code>timestamp</code> (UTC)</th>
+                  <th><code>verdict</code></th>
+                  <th><code>severity</code></th>
+                  <th><code>type</code></th>
+                  <th><code>source</code> (Source IP)</th>
+                  <th><code>target</code> (Destination IP)</th>
+                  <th><code>port</code></th>
+                  <th><code>protocol</code></th>
+                  <th><code>packets</code></th>
+                  <th><code>bytes</code></th>
+                  <th><code>confidence</code></th>
+                  <th><code>model</code></th>
+                </tr>
+              </thead>
+              <tbody id="alertsTableBody">
+                <!-- Populated dynamically -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- =====================================================================
+         RAW JSON INSPECTION DRAWER (SHOWS EXACT detection_data OBJECT)
+         ===================================================================== -->
+    <div class="drawer-backdrop" id="drawerBackdrop" hidden></div>
+    <aside class="details-drawer" id="detailsDrawer" aria-hidden="true">
+      <div class="drawer-header">
+        <div>
+          <span class="drawer-eyebrow" id="drawerFlowId">DETECTION #---</span>
+          <h3 id="drawerTitle">Flow Detection Details</h3>
+        </div>
+        <button class="btn-icon-close" id="btnCloseDrawer" title="Close">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div class="drawer-body" id="drawerBody"></div>
+    </aside>
+
+    <!-- =====================================================================
+         FOOTER
+         ===================================================================== -->
+    <footer class="soc-footer">
+      <div class="footer-left">
+        <span>AI-NIDS Graduation Project &copy; 2026 &mdash; NSL-KDD &amp; TShark Flask Bridge</span>
+      </div>
+      <div class="footer-right">
+        <span class="status-indicator-navy"><i class="fa-solid fa-circle"></i> Endpoint: <code>http://127.0.0.1:5000/api/detections</code></span>
+        <span>Time Zone: <code>UTC (datetime.timezone.utc)</code></span>
+      </div>
+    </footer>
+
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
