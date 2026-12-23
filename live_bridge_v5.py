@@ -280,10 +280,28 @@ def process_flow(flow: Flow, active: int) -> dict:
     # reserved for traffic whose error-rate or connection-rate is genuinely
     # extreme (a real scan/flood), so it stops accidentally overriding the
     # higher confidence bar above for ordinary traffic.
+    #
+    # Second bug fixed here: serror_rate is "errors seen to this host in the
+    # window / count of connections to this host in the window". The FIRST
+    # time this process sees a given host in a 2s window, count == 1 - so if
+    # that one connection alone is S0/REJ (extremely common: a browser's
+    # preconnect/prefetch guess that gets abandoned, a TLS handshake that
+    # simply loses the race against the 10s flow timeout, ...), serror_rate
+    # is mechanically 1/1 = 100%, every single time, regardless of anything
+    # actually abnormal happening. That let a single harmless failed/aborted
+    # connection to a brand-new site "prove" a 100% error rate and rescue a
+    # 51%-confidence verdict into Attack - which is exactly the pattern seen
+    # in the report (many different destination IPs, 1-30 packets, ~51-64%
+    # confidence, all still showing Attack). A real scan/flood shows a high
+    # error rate across SEVERAL connections, not a single unlucky one - so
+    # the error-rate signal now only counts once there's enough traffic to
+    # that host to mean something statistically.
     STRONG_SIGNAL_SERROR = 0.75
+    STRONG_SIGNAL_MIN_SAMPLES = 5   # min connections to the same host before
+                                    # serror_rate alone is trusted as a signal
     STRONG_SIGNAL_COUNT = 20
     has_strong_signal = (
-        window["serror_rate"] >= STRONG_SIGNAL_SERROR
+        (window["count"] >= STRONG_SIGNAL_MIN_SAMPLES and window["serror_rate"] >= STRONG_SIGNAL_SERROR)
         or window["count"] >= STRONG_SIGNAL_COUNT
     )
     downgraded = False
