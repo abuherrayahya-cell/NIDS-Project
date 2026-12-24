@@ -801,7 +801,9 @@ async function loadActions() {
 async function loadSensors() {
   try {
     const s = await getJSON(`${API_BASE}/api/sensor`);
-    $("#sensorCaptureState").textContent = s.capture_running ? "Running" : "Stopped";
+    $("#sensorCaptureState").textContent = s.capture_running
+      ? "Running"
+      : "Restarting..." + (s.capture_restarts ? ` (auto-recovered ${s.capture_restarts}x)` : "");
     $("#sensorInterface").textContent = `interface ${s.interface}`;
     $("#sensorUptime").textContent = formatUptime(s.uptime_seconds);
     $("#sensorStarted").textContent = `since ${formatTime(s.started_at)}`;
@@ -937,9 +939,12 @@ async function loadIntegrations() {
   const fwStatusEl = $("#intFirewallStatus");
   const fwDetailEl = $("#intFirewallDetail");
   if (s) {
+    const restartNote = s.capture_restarts
+      ? ` <span class="status-muted">(auto-recovered ${s.capture_restarts} time${s.capture_restarts === 1 ? "" : "s"})</span>`
+      : "";
     capEl.innerHTML = s.capture_running
-      ? '<span class="severity low">Running</span>'
-      : `<span class="severity high">Stopped${s.capture_error ? ": " + s.capture_error : ""}</span>`;
+      ? `<span class="severity low">Running</span>${restartNote}`
+      : `<span class="severity high">Restarting...${s.capture_error ? " (" + s.capture_error + ")" : ""}</span>${restartNote}`;
     modEl.innerHTML = `<span class="severity low">Loaded (${s.model_name})</span>`;
 
     // Honest status for the email-alert feature (live_bridge_v5.py) — never

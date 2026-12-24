@@ -146,7 +146,7 @@ _db = None
 START_TIME = time.time()
 # Honest, truthful engine status - the Sensors/Integrations pages read this
 # directly instead of assuming the capture is always working.
-capture_status = {"running": False, "error": None, "interface": INTERFACE}
+capture_status = {"running": False, "error": None, "interface": INTERFACE, "restarts": 0}
 
 # Sliding history of finished connections: each item is a dict with
 # ts, dst, dst_port, service, is_error (True if flag was S0/REJ).
@@ -626,6 +626,39 @@ def _stop_tshark():
         PROC.terminate()
 
 
+def capture_supervisor() -> None:
+    """Keeps the capture alive on its own.
+
+    tshark can exit on its own mid-run (a Wi-Fi adapter dropping out,
+    power-management putting it to sleep, a driver/antivirus hiccup) with
+    no useful error text - capture_loop() just sees its stdout pipe close.
+    Before this, capture_status['running'] simply stayed False forever
+    after that, and the only way back was a full manual Stop/Start of the
+    whole engine. This instead calls capture_loop() again automatically
+    after a short pause, so a one-off tshark crash heals itself.
+
+    Backoff starts at 2s and doubles up to a 30s ceiling if it keeps
+    crashing quickly (so a persistent failure - e.g. the interface really
+    is gone - doesn't spin hot), but resets back to 2s once a run has
+    stayed up for over a minute, so a single rare blip after hours of
+    healthy capture is retried immediately rather than being punished by
+    whatever backoff a much earlier failure left behind.
+    """
+    backoff = 2
+    while True:
+        started = time.time()
+        capture_loop()
+        ran_for = time.time() - started
+        capture_status["restarts"] += 1
+        if ran_for > 60:
+            backoff = 2
+        print(f"[capture] tshark stopped after {ran_for:.0f}s - "
+              f"restarting in {backoff}s (restart #{capture_status['restarts']})...",
+              flush=True)
+        time.sleep(backoff)
+        backoff = min(backoff * 2, 30)
+
+
 # ---------------------------------------------------------------------- Flask
 app = Flask(__name__)
 
@@ -804,6 +837,7 @@ def api_sensor():
         "interface": capture_status["interface"],
         "capture_running": capture_status["running"],
         "capture_error": capture_status["error"],
+        "capture_restarts": capture_status["restarts"],
         "model_name": MODEL_NAME,
         "model_file": str(MODEL_FILE),
         "db_file": str(DB_FILE),
@@ -862,7 +896,7 @@ def main() -> None:
     init_db()
     load_model()
     print(f"Model: {MODEL_NAME} | DB: {DB_FILE}")
-    threading.Thread(target=capture_loop, daemon=True).start()
+    threading.Thread(target=capture_supervisor, daemon=True).start()
     print(f"API running on http://{HOST}:{PORT}  "
           f"(detections, history, threats, network, sensor, export)  (Ctrl+C to stop)\n", flush=True)
     app.run(host=HOST, port=PORT, threaded=True, debug=False)
