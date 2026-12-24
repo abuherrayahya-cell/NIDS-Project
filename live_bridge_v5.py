@@ -566,8 +566,19 @@ def capture_loop() -> None:
         if CAPTURE_FILTER:
             cmd += ["-f", CAPTURE_FILTER]
         print("Starting capture:\n" + " ".join(cmd) + "\n", flush=True)
+        # On Windows, tshark.exe is a console-subsystem program - launching it
+        # from a parent with no console of its own (e.g. started via
+        # pythonw.exe, as the Task Scheduler setup does) makes Windows pop up
+        # a brand-new, empty console window for it. That stray window is easy
+        # to accidentally click into or close - and closing it kills tshark
+        # outright with no error text, which matches exactly what was showing
+        # up as "tshark process exited unexpectedly" with nothing useful in
+        # the log. CREATE_NO_WINDOW (a no-op via getattr on non-Windows, so
+        # this stays harmless when developed/tested on Linux/Mac) suppresses
+        # that window entirely, so there's nothing left to click or close.
         PROC = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                text=True, bufsize=1)
+                                text=True, bufsize=1,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         capture_status["running"] = True
         capture_status["error"] = None
     except Exception as e:
