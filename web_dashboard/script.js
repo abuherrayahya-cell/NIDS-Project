@@ -461,7 +461,7 @@ function fireFlowLine(entry, kind) {
   if (!homeLatLng || !leafletMap) return;
   const isAttack = kind === "attack";
   const line = L.polyline(arcLatLngs([entry.lat, entry.lon], homeLatLng), {
-    color: isAttack ? "#5a5fe0" : "#38e0ff",
+    color: isAttack ? "#ff3b3b" : "#38e0ff",
     weight: isAttack ? 2 : 2.2,
     opacity: isAttack ? 0.85 : 0.85,
     className: isAttack ? "attack-line" : "normal-line",
@@ -569,7 +569,7 @@ function drawGeoPins() {
     const size = isAttacker ? Math.min(28, 12 + Math.sqrt(alertCount) * 2.5) : 13;
     // Monitored pins use a brighter cyan than the site's usual sky accent —
     // the plain sky blue read as too faint on top of the tinted map tiles.
-    const color = isAttacker ? "#5a5fe0" : "#38e0ff";
+    const color = isAttacker ? "#ff3b3b" : "#38e0ff";
     const pulseClass = isRecent ? (isAttacker ? "pulse-attacker" : "pulse-monitored") : "";
     const popup = `<b>${isAttacker ? "Attacker" : "Monitored host"}</b><br>${ip}<br>${place}` +
       (alertCount ? `<br>${alertCount} attack verdict${alertCount === 1 ? "" : "s"} in recent feed` : "") +
