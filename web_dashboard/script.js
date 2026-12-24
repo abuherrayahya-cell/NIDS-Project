@@ -742,18 +742,32 @@ function showPage(name) {
 
 // ------------------------------------------------------------- main polling
 async function fetchDetections() {
+  let payload;
   try {
-    const payload = await getJSON(`${API_BASE}/api/detections`);
+    payload = await getJSON(`${API_BASE}/api/detections`);
     if (!payload || !Array.isArray(payload.items)) throw new Error("Unexpected API response: expected { items: [] }");
-    setApiStatus(true);
-    renderDashboard(payload);
   } catch (error) {
+    // The FETCH itself failed - this is a real "can't reach the backend" case.
     setApiStatus(false, error.message);
     if (!latestItems.length) {
       $("#alertList").innerHTML = '<div class="empty-state">Cannot connect to Flask. Start your NIDS backend on 127.0.0.1:5000, then refresh.</div>';
       $("#threatTable").innerHTML = '<tr><td colspan="6" class="empty-state">API unavailable — no live data</td></tr>';
     }
     console.error("Interceptor API error:", error);
+    return;
+  }
+  // The fetch succeeded - the API IS connected, full stop. Mark it connected
+  // BEFORE rendering, and keep rendering in its own try/catch below. If a
+  // rendering bug throws here (e.g. in the map/pulse drawing code), it must
+  // never flip the status back to "disconnected" - that was the actual bug:
+  // a harmless rendering exception was being mislabeled as a lost API
+  // connection, forcing a manual page refresh to "fix" something that was
+  // never actually broken on the backend side.
+  setApiStatus(true);
+  try {
+    renderDashboard(payload);
+  } catch (error) {
+    console.error("Interceptor rendering error (API is fine, this is a display bug):", error);
   }
 }
 
