@@ -144,10 +144,24 @@ def stop():
 
 
 if __name__ == "__main__":
-    print(f"AI NIDS launcher listening on http://{HOST}:{PORT}")
-    print(f"Will run: {sys.executable} {ENGINE_SCRIPT}")
-    print(f"Engine output will be logged to: {LOG_FILE}")
-    app.run(host=HOST, port=PORT, threaded=True, debug=False)
+    # Run via pythonw.exe (Task Scheduler) there is no console at all, so
+    # without this, every print()/traceback below is silently discarded -
+    # you'd see "LAUNCHER NOT REACHABLE" with zero clue why. Redirecting
+    # stdout/stderr to a log file makes a failed start (e.g. the port
+    # already in use, or a crash) diagnosable even when invisible.
+    LAUNCHER_LOG_FILE = Path(__file__).resolve().parent / "nids_launcher.log"
+    _log_fh = open(LAUNCHER_LOG_FILE, "a", encoding="utf-8")
+    sys.stdout = _log_fh
+    sys.stderr = _log_fh
+    print(f"\n--- launcher started {datetime.datetime.now().isoformat(timespec='seconds')} ---", flush=True)
+    print(f"AI NIDS launcher listening on http://{HOST}:{PORT}", flush=True)
+    print(f"Will run: {sys.executable} {ENGINE_SCRIPT}", flush=True)
+    print(f"Engine output will be logged to: {LOG_FILE}", flush=True)
+    try:
+        app.run(host=HOST, port=PORT, threaded=True, debug=False)
+    except Exception as e:
+        print(f"FATAL - launcher crashed: {e!r}", flush=True)
+        raise
 
 
 # ======================= ONE-TIME WINDOWS SETUP ============================
