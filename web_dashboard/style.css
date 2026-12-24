@@ -1078,6 +1078,16 @@ body{background:#000;color:#e4edf5}
   box-shadow: 0 10px 28px rgba(0,0,0,.5);
 }
 .globe-info-panel.hidden { display: none; }
+/* Pins as fixed-pixel-size HTML markers (not 3D spheres) — stays a normal
+   dot at every zoom level instead of ballooning into a giant blob once you
+   zoom in close to street level. */
+.globe-pin {
+  border-radius: 50%;
+  border: 1.5px solid rgba(255,255,255,.85);
+  cursor: pointer;
+  pointer-events: auto;
+}
+.globe-pin-home { border-color: #fff8e0; }
 .globe-info-panel b { color: var(--sky); }
 .globe-info-close {
   position: absolute; top: 8px; right: 10px;

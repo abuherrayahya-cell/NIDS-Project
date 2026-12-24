@@ -234,24 +234,38 @@ function initMap() {
   const container = document.getElementById("threatGlobe");
   globeWorld = Globe()(container)
     .backgroundColor("rgba(0,0,0,0)")
-    .globeImageUrl("vendor/globe.gl/earth-night.jpg") // base texture: shown far-out and while real tiles are still loading
-    // Real street-level map: layers live OpenStreetMap tiles (same source the old
-    // flat map used) onto the sphere's surface. three-globe auto-picks the zoom
-    // level from camera distance, so cities/streets/neighborhood names appear as
-    // you zoom in — exactly like the old 2D map, just wrapped on the globe. This
-    // needs a live internet connection at render time (the old flat map needed
-    // the same thing to fetch its tiles; this isn't a new requirement).
-    .globeTileEngineUrl((x, y, l) => `https://tile.openstreetmap.org/${l}/${x}/${y}.png`)
-    .globeTileEngineMaxLevel(18) // ~street/building-block detail; raise to 19 for max OSM detail, lower for fewer tile requests
+    .globeImageUrl("vendor/globe.gl/earth-night.jpg") // fallback shown far-out and while real tiles are still loading
+    // Real street-level map: layers a live dark-styled map (Esri's "Dark Gray
+    // Canvas" — real streets/cities/governorate borders, but dark/black like
+    // the rest of the theme, not a bright day-map) onto the sphere's surface.
+    // three-globe auto-picks the zoom level from camera distance, so detail
+    // increases as you zoom in — exactly like the old 2D map, just wrapped on
+    // the globe. This needs a live internet connection at render time (the old
+    // flat map needed the same thing to fetch its tiles; this isn't new).
+    .globeTileEngineUrl((x, y, l) =>
+      `https://services.arcgisonline.com/arcgis/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/${l}/${y}/${x}`)
+    .globeTileEngineMaxLevel(16) // this basemap's detail tops out around here (street/neighborhood level)
     .showAtmosphere(true)
     .atmosphereColor("#3a6fd8")
     .atmosphereAltitude(0.18)
-    .pointLat("lat").pointLng("lng")
-    .pointColor("color")
-    .pointAltitude(0.012)
-    .pointRadius("size")
-    .pointLabel(p => `${p.isHome ? "This system" : (p.isAttacker ? "Attacker" : "Monitored")} · ${p.ip || ""} · ${p.place || ""}`)
-    .onPointClick(showGlobePointInfo)
+    // Pins as fixed-size HTML markers (not 3D spheres) so they stay a normal
+    // pin size at every zoom level — a 3D sphere point looks tiny from afar
+    // but balloons into a giant ball once you zoom in to street level, since
+    // it has a real fixed size in globe-surface units, not screen pixels.
+    .htmlElementsData([])
+    .htmlLat("lat").htmlLng("lng")
+    .htmlAltitude(0.01)
+    .htmlElement(p => {
+      const el = document.createElement("div");
+      el.className = "globe-pin" + (p.isHome ? " globe-pin-home" : "");
+      const px = p.isHome ? 16 : Math.round(9 + (p.size || 0.3) * 11);
+      el.style.width = el.style.height = px + "px";
+      el.style.background = p.color || "#38e0ff";
+      el.style.boxShadow = `0 0 8px 2px ${p.color || "#38e0ff"}`;
+      el.title = `${p.isHome ? "This system" : (p.isAttacker ? "Attacker" : "Monitored")} · ${p.ip || ""} · ${p.place || ""}`;
+      el.addEventListener("click", (ev) => { ev.stopPropagation(); showGlobePointInfo(p); });
+      return el;
+    })
     .arcColor("color")
     .arcDashLength(0.4)
     .arcDashGap(2)
@@ -534,7 +548,7 @@ function drawGeoPins() {
     if (!seenThisRender.has(ip)) { pointsByIp.delete(ip); lastAlertCountByIp.delete(ip); lastNormalLineAt.delete(ip); }
   }
 
-  globeWorld.pointsData(points);
+  globeWorld.htmlElementsData(points);
 
   const status = $("#mapStatus");
   const count = pointsByIp.size;
