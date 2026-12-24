@@ -573,12 +573,23 @@ def capture_loop() -> None:
         # to accidentally click into or close - and closing it kills tshark
         # outright with no error text, which matches exactly what was showing
         # up as "tshark process exited unexpectedly" with nothing useful in
-        # the log. CREATE_NO_WINDOW (a no-op via getattr on non-Windows, so
-        # this stays harmless when developed/tested on Linux/Mac) suppresses
-        # that window entirely, so there's nothing left to click or close.
+        # the log. CREATE_NO_WINDOW alone can still leave a window showing in
+        # some Wireshark/Windows builds (tshark spawns dumpcap.exe internally
+        # to do the actual capture, and that inner process can get its own
+        # fresh console), so this also forces SW_HIDE via STARTUPINFO as a
+        # second, more forceful way of saying "no visible window, ever" - the
+        # combination is the standard fix for this exact class of issue.
+        # Both are no-ops via getattr/the platform check on Linux/Mac, so this
+        # stays harmless when developed/tested there.
+        startupinfo = None
+        if sys.platform == "win32":
+            startupinfo = subprocess.STARTUPINFO()
+            startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            startupinfo.wShowWindow = subprocess.SW_HIDE
         PROC = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 text=True, bufsize=1,
-                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                                startupinfo=startupinfo)
         capture_status["running"] = True
         capture_status["error"] = None
     except Exception as e:
