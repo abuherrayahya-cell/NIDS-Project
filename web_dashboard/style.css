@@ -1052,55 +1052,29 @@ body{background:#000;color:#e4edf5}
 ::-webkit-scrollbar-thumb { background: var(--navy); border-radius: 6px; }
 ::-webkit-scrollbar-thumb:hover { background: var(--indigo-deep); }
 
-/* ===== Bigger, real, interactive 3D globe (globe.gl / Three.js) =====
-   Replaces the old flat Leaflet map with an actual rotatable 3D Earth. The
-   legend stays a normal static bar below the globe rather than floating on
-   top of it. The old .geo-pin / .leaflet-* / .marker-cluster-* rules further
-   below are now unused dead weight (no DOM elements use those classes
-   anymore) — left in place rather than hunted down, since they no longer
-   match anything and cost nothing at runtime. */
+/* ===== Bigger, real, interactive map (Leaflet + dark-recolored OSM tiles) =====
+   Back to a flat 2D map (the 3D globe traded away real street/house-level
+   detail no matter which tile source was used, so this reverts to the
+   version with full detail). The legend stays a normal static bar below the
+   map rather than floating on top of it, so it never fights with Leaflet's
+   own bottom-right attribution control for space/z-index. */
 .overview-grid { grid-template-columns: 1fr; }
 .map-panel { min-height: unset; }
-.map-area { height: 596px; padding: 0; display: flex; flex-direction: column; position: relative; }
-/* ---- 3D globe (globe.gl / Three.js) — replaces the old flat Leaflet map ---- */
-#threatGlobe { width: 100%; flex: 1 1 auto; min-height: 0; background: #050a10; cursor: grab; }
-#threatGlobe:active { cursor: grabbing; }
-#threatGlobe canvas { outline: none; }
-/* A point on a rotatable sphere can turn out of view, so details show in a
-   docked panel (top-left of the globe) instead of a Leaflet-style popup
-   glued to the pin. */
-.globe-info-panel {
-  position: absolute; top: 14px; left: 14px; z-index: 5;
-  width: min(300px, calc(100% - 28px));
-  background: #0a1520; color: #e4edf4;
-  border: 1px solid #1c3a4d; border-radius: 8px;
-  padding: 14px 16px; font-size: 12px; line-height: 1.6;
-  box-shadow: 0 10px 28px rgba(0,0,0,.5);
+.map-area { height: 596px; padding: 0; display: flex; flex-direction: column; }
+#leafletMap { width: 100%; flex: 1 1 auto; min-height: 0; background: #050a10; }
+/* OpenStreetMap's free standard tiles are light by default (no free dark
+   provider is key-free anymore, and the ones that are top out at a much
+   lower zoom with no real added detail). This recolors just the tile images
+   to a dark navy look matching the dashboard theme — full street/building
+   detail is untouched, it's the exact same tiles, just recolored — while
+   leaving the pins, popups and zoom controls (separate Leaflet panes) at
+   their real colors. */
+#leafletMap .leaflet-tile-pane {
+  filter: invert(1) hue-rotate(185deg) brightness(0.92) contrast(0.9) saturate(0.7);
 }
-.globe-info-panel.hidden { display: none; }
-/* Pins as fixed-pixel-size HTML markers (not 3D spheres) — stays a normal
-   dot at every zoom level instead of ballooning into a giant blob once you
-   zoom in close to street level. */
-.globe-pin {
-  border-radius: 50%;
-  border: 1.5px solid rgba(255,255,255,.85);
-  cursor: pointer;
-  pointer-events: auto;
-}
-.globe-pin-home { border-color: #fff8e0; }
-.globe-info-panel b { color: var(--sky); }
-.globe-info-close {
-  position: absolute; top: 8px; right: 10px;
-  background: none; border: none; color: #7793a5; cursor: pointer; font-size: 12px;
-}
-.globe-info-close:hover { color: var(--sky); }
-/* Plain-text hover tooltip globe.gl renders near the cursor on point hover
-   (library class name: float-tooltip-kap). */
-.float-tooltip-kap {
-  background: #0a1520 !important; color: #e4edf4 !important;
-  border: 1px solid #1c3a4d !important;
-  font-size: 11px !important; padding: 4px 8px !important;
-}
+.leaflet-popup-content-wrapper, .leaflet-popup-tip { background: #0a1520; color: #e4edf4; }
+.leaflet-popup-content-wrapper { border: 1px solid #1c3a4d; }
+.leaflet-popup-content b { color: var(--sky); }
 .map-legend {
   position: static !important;
   flex: 0 0 auto;
@@ -1119,10 +1093,6 @@ body{background:#000;color:#e4edf5}
   color: #8aa0ae;
 }
 .map-legend .demo-btn:hover { color: var(--sky); border-color: var(--sky); }
-/* Required credit for the live OpenStreetMap tiles drawn on the globe surface. */
-.osm-attribution { font-size: 10px; color: #5c7584; }
-.osm-attribution a { color: #5c7584; text-decoration: underline; }
-.osm-attribution a:hover { color: var(--sky); }
 
 /* Top attack-source countries strip — derived from the same GeoIP cache
    already used for the pins, so it costs zero extra lookups. */

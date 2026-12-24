@@ -204,139 +204,73 @@ function renderIncident(item) {
   $("#incidentDbId").textContent = `#${safe(item.id)}`;
 }
 
-// --- Real, interactive 3D globe (globe.gl, built on Three.js) ---
-// A genuine rotatable 3D Earth — drag to orbit in any direction (including
-// straight over the pole), scroll to zoom — instead of a flat 2D map. The
-// globe's surface is a real NASA night-lights photo (earth-night.jpg,
-// bundled from the three-globe package's own example assets — a real
-// satellite-derived image, not a stylized drawing), with each country's
-// border traced on top in a thin glowing line for that "cyber overlay"
-// look. Nothing is fetched from the network at runtime — the image and the
-// bundled countries-110m GeoJSON (pre-converted from the world-atlas npm
-// package) both ship locally, so this works fully offline too. Every pin is
-// a real geolocation result for a real IP seen in the detection history.
-// Private IPs are never sent anywhere and never plotted (they can't be
-// geolocated). Note: unlike the old flat map, a pin on the far side of the
-// globe is hidden until you rotate to it — a deliberate trade-off of going
-// 3D — and dense marker clustering isn't supported (no equivalent in
-// globe.gl), so very crowded areas just show overlapping pins.
-let globeWorld = null;
-const pointsByIp = new Map();         // ip -> the point object currently on the globe (for click/lookup)
+// --- Real, interactive 2D map (Leaflet + dark-recolored OpenStreetMap tiles) ---
+// A flat world map at OpenStreetMap's real max detail (individual streets and
+// building outlines) — a 3D globe was tried, but every free dark-styled tile
+// source for it topped out at a much lower zoom with no real detail past
+// that point, so this keeps the full street/house-level detail the old map
+// had. Every pin is a real geolocation result for a real IP seen in the
+// detection history. Private IPs are never sent anywhere and never plotted
+// (they can't be geolocated).
+let leafletMap = null;
+let markerLayer = null;
+const markersByIp = new Map();        // ip -> its Leaflet marker (for update-in-place + click/lookup)
 const lastAlertCountByIp = new Map(); // detects *new* attacks (vs. ones already drawn) to trigger the attack line
 const lastNormalLineAt = new Map();   // throttles the (far more frequent) normal-traffic line per IP
-const NORMAL_LINE_COOLDOWN_MS = 8000; // normal traffic can be constant; don't flood the globe with lines
+const NORMAL_LINE_COOLDOWN_MS = 8000; // normal traffic can be constant; don't flood the map with lines
 let geoFirstDraw = true; // suppress attack-line bursts for pre-existing history on first load
-let homePoint = null;
-let homeLatLng = null; // kept as [lat, lon] - same shape the rest of the file already expects
+let homeMarker = null;
+let homeLatLng = null;
+
+function makePinIcon(color, size, pulseClass) {
+  return L.divIcon({
+    className: "geo-pin-wrap",
+    html: `<span class="geo-pin ${pulseClass || ""}" style="--pin-color:${color};--pin-size:${size}px"></span>`,
+    iconSize: [size, size],
+    iconAnchor: [size / 2, size / 2],
+    popupAnchor: [0, -size / 2],
+    tooltipAnchor: [0, -size / 2],
+  });
+}
 
 function initMap() {
-  if (globeWorld || typeof Globe === "undefined" || !document.getElementById("threatGlobe")) return;
-  const container = document.getElementById("threatGlobe");
-  globeWorld = Globe()(container)
-    .backgroundColor("rgba(0,0,0,0)")
-    .globeImageUrl("vendor/globe.gl/earth-night.jpg") // fallback shown far-out and while real tiles are still loading
-    // Real street-level map: layers the actual OpenStreetMap tiles (the same
-    // source the old flat map used) onto the sphere's surface, up to its real
-    // max detail level (19 — individual streets and building outlines, same
-    // as the old map). three-globe auto-picks the zoom level from camera
-    // distance, so detail increases as you zoom in. Tiles are this source's
-    // normal light/cream color at street level (same as the old flat map was)
-    // — a free, no-signup dark-styled tile set tops out around level 16 with
-    // no real added detail past that, which is why that trade was dropped in
-    // favor of matching the old map's full street/house-level detail. This
-    // needs a live internet connection at render time (the old flat map
-    // needed the same thing to fetch its tiles; this isn't new).
-    .globeTileEngineUrl((x, y, l) => `https://tile.openstreetmap.org/${l}/${x}/${y}.png`)
-    .globeTileEngineMaxLevel(19) // OpenStreetMap's real max — individual streets/buildings
-    .showAtmosphere(true)
-    .atmosphereColor("#3a6fd8")
-    .atmosphereAltitude(0.18)
-    // Pins as fixed-size HTML markers (not 3D spheres) so they stay a normal
-    // pin size at every zoom level — a 3D sphere point looks tiny from afar
-    // but balloons into a giant ball once you zoom in to street level, since
-    // it has a real fixed size in globe-surface units, not screen pixels.
-    .htmlElementsData([])
-    .htmlLat("lat").htmlLng("lng")
-    .htmlAltitude(0.01)
-    .htmlElement(p => {
-      const el = document.createElement("div");
-      el.className = "globe-pin" + (p.isHome ? " globe-pin-home" : "");
-      const px = p.isHome ? 16 : Math.round(9 + (p.size || 0.3) * 11);
-      el.style.width = el.style.height = px + "px";
-      el.style.background = p.color || "#38e0ff";
-      el.style.boxShadow = `0 0 8px 2px ${p.color || "#38e0ff"}`;
-      el.title = `${p.isHome ? "This system" : (p.isAttacker ? "Attacker" : "Monitored")} · ${p.ip || ""} · ${p.place || ""}`;
-      el.addEventListener("click", (ev) => { ev.stopPropagation(); showGlobePointInfo(p); });
-      return el;
-    })
-    .arcColor("color")
-    .arcDashLength(0.4)
-    .arcDashGap(2)
-    .arcDashAnimateTime(2200)
-    .arcStroke(0.6)
-    .arcAltitude(0.25)
-    .arcsData([]);
-  globeWorld.pointOfView({ lat: 20, lng: 10, altitude: 2.5 }, 0);
-
-  const resizeGlobe = () => globeWorld.width(container.clientWidth).height(container.clientHeight);
-  resizeGlobe();
-  window.addEventListener("resize", resizeGlobe);
-  globeWorld.__resize = resizeGlobe; // called again after sidebar-collapse/page-switch transitions
-
-  // Country borders traced on top of the real texture in a thin glowing
-  // line (fully transparent cap/side — only the stroke shows — so the real
-  // photo underneath stays visible) for that "cyber data overlay" look.
-  fetch("vendor/globe.gl/countries-110m.geo.json").then(r => r.json()).then(geo => {
-    globeWorld
-      .polygonsData(geo.features)
-      .polygonCapColor(() => "rgba(0,0,0,0)")
-      .polygonSideColor(() => "rgba(0,0,0,0)")
-      .polygonStrokeColor(() => "rgba(56,224,255,0.55)")
-      .polygonAltitude(0.002);
-  }).catch(() => {});
-
+  if (leafletMap || typeof L === "undefined" || !document.getElementById("leafletMap")) return;
+  leafletMap = L.map("leafletMap", { worldCopyJump: true, minZoom: 2 }).setView([20, 10], 2);
+  // CARTO's free dark-matter tiles now require an API key (shows an
+  // "API KEY REQUIRED" watermark without one), so this uses OpenStreetMap's
+  // own standard tile server instead — no key, no registration, ever, and
+  // it goes all the way to zoom 19 (individual streets/building outlines). A
+  // CSS filter (see style.css, .leaflet-tile-pane) recolors the light OSM
+  // tiles to match the dashboard's dark navy/sky/indigo theme without losing
+  // any of that detail — it's the exact same tiles, just recolored.
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    maxZoom: 19,
+  }).addTo(leafletMap);
+  // Overlapping pins bundle into a count bubble until the user zooms in
+  // (colors overridden in style.css to the navy/sky/indigo palette).
+  markerLayer = (typeof L.markerClusterGroup === "function")
+    ? L.markerClusterGroup({ maxClusterRadius: 45, disableClusteringAtZoom: 9, spiderfyOnMaxZoom: true })
+    : L.layerGroup();
+  markerLayer.addTo(leafletMap);
   const fitBtn = $("#mapFitAll");
   if (fitBtn) fitBtn.addEventListener("click", () => {
-    globeWorld.pointOfView(homeLatLng ? { lat: homeLatLng[0], lng: homeLatLng[1], altitude: 2.2 } : { lat: 20, lng: 10, altitude: 2.5 }, 1000);
+    const latlngs = [...markersByIp.values()].map(m => m.getLatLng());
+    if (homeMarker) latlngs.push(homeMarker.getLatLng());
+    if (latlngs.length) leafletMap.flyToBounds(L.latLngBounds(latlngs), { padding: [30, 30], maxZoom: 6 });
+    else leafletMap.flyTo([20, 10], 2);
   });
   const demoBtn = $("#mapDemoBtn");
   if (demoBtn) demoBtn.addEventListener("click", runMapDemo);
   const demoClearBtn = $("#mapDemoClear");
   if (demoClearBtn) demoClearBtn.addEventListener("click", clearMapDemo);
-  const closeBtn = $("#globeInfoClose");
-  if (closeBtn) closeBtn.addEventListener("click", () => $("#globeInfoPanel").classList.add("hidden"));
   addHomeMarker();
 }
 
-// A point on a sphere can rotate out of view, so details show in a docked
-// panel (not a Leaflet-style popup glued to the pin) — this also matches how
-// real SOC tools (e.g. Darktrace) show node details in a persistent side
-// panel rather than a floating popup.
-function showGlobePointInfo(point) {
-  const panel = $("#globeInfoPanel");
-  const body = $("#globeInfoBody");
-  if (!panel || !body || !point) return;
-  if (point.isHome) {
-    body.innerHTML = `<b>This NIDS system</b><br>${point.place || "Location unavailable"}<br>Public IP: ${point.ip || "—"}` +
-      `<br><small>Approximate — based on your public IP's registered location, not exact GPS.</small>`;
-  } else {
-    const ip = point.ip;
-    body.innerHTML = `<b>${point.isAttacker ? "Attacker" : "Monitored host"}</b><br>${ip}<br>${point.place || ""}` +
-      (point.alertCount ? `<br>${point.alertCount} attack verdict${point.alertCount === 1 ? "" : "s"} in recent feed` : "") +
-      (point.lastSeen ? `<br><small>Last seen: ${formatTime(point.lastSeen)}</small>` : "") +
-      (point.isDemo ? `<br><small><i>Demo pin — not real traffic</i></small>` : "") +
-      `<br><button class="popup-view-ip" type="button" id="globeViewActivityBtn">View all activity for ${ip} →</button>` +
-      `<br><a class="popup-whois-link" href="https://ipinfo.io/${ip}" target="_blank" rel="noopener noreferrer">🔍 Who owns this IP? (ipinfo.io) →</a>`;
-    const btn = $("#globeViewActivityBtn", body);
-    if (btn) btn.addEventListener("click", () => { panel.classList.add("hidden"); setTimeout(() => goToHuntForIp(ip), 0); });
-  }
-  panel.classList.remove("hidden");
-}
-
-// --- Demo pins: preview the globe's visuals (size-by-attack-count, the
-// animated arcs) without waiting for real public-IP traffic to arrive. These
-// are clearly fake (the info panel says so) and never touch latestItems/the
-// stats tiles/tables — purely a preview, fully reversible via "Clear demo".
+// --- Demo pins: preview the map's visuals (pulse, size, clustering, the
+// attack line) without waiting for real public-IP traffic to arrive. These
+// are clearly fake (the popup says so) and never touch latestItems/the
+// stats tiles/tables — purely a map preview, fully reversible via "Clear demo".
 const demoIps = new Set();
 function runMapDemo() {
   initMap();
@@ -351,13 +285,14 @@ function runMapDemo() {
   });
   drawGeoPins();
   spots.forEach((s, i) => setTimeout(() => fireAttackLine(s), i * 450));
-  toast("Demo pins added — clearly fake data, just to preview the globe. Click \"Clear demo\" when done.");
+  toast("Demo pins added — clearly fake data, just to preview the map. Click \"Clear demo\" when done.");
 }
 function clearMapDemo() {
   for (const ip of demoIps) {
     geoCache.delete(ip);
     lastAlertCountByIp.delete(ip);
-    pointsByIp.delete(ip);
+    const m = markersByIp.get(ip);
+    if (m) { markerLayer.removeLayer(m); markersByIp.delete(ip); }
   }
   demoIps.clear();
   drawGeoPins();
@@ -378,8 +313,15 @@ const HOME_GEO_CACHE_MS = 24 * 60 * 60 * 1000;
 function placeHomeMarker(data) {
   const place = [data.city, data.regionName, data.country].filter(Boolean).join(", ");
   homeLatLng = [data.lat, data.lon];
-  homePoint = { lat: data.lat, lng: data.lon, color: "#e6c15b", size: 0.6, isHome: true, ip: data.query || "—", place };
-  drawGeoPins();
+  homeMarker = L.marker(homeLatLng, { icon: makePinIcon("#e6c15b", 16) }).addTo(leafletMap);
+  homeMarker.bindPopup(
+    `<b>This NIDS system</b><br>${place || "Location unavailable"}<br>Public IP: ${data.query || "—"}` +
+    `<br><small>Approximate — based on your public IP's registered location, not exact GPS.</small>`
+  );
+  homeMarker.bindTooltip(`This system · ${place || data.query || ""}`, { className: "geo-tooltip", direction: "top" });
+  // No click->flyTo handler here — it used to fight Leaflet's own popup-open
+  // pan animation and could freeze the map mid-way through (see the note on
+  // the attacker/monitored markers below for the full story/fix).
   const badge = $("#homeLocationBadge");
   if (badge) badge.textContent = place ? `· This system: ${place}` : "";
 }
@@ -396,33 +338,50 @@ function addHomeMarker() {
     }).catch(() => {});
 }
 
-// Briefly adds an animated dashed arc from a pin to "this system"'s pin —
-// indigo for an attack verdict, cyan for ordinary traffic — so the two kinds
-// of activity are visually distinct, not just in the pin color. Fired only
-// when *new* activity of that kind is seen for the IP (not on every redraw)
-// — a lightweight, honest way to show "this is happening right now" since
-// the browser has no server-push, just polling. globe.gl animates the dash
-// natively (arcDashAnimateTime), replacing the hand-built CSS traveling-pulse
-// the old flat map used.
-const liveArcs = [];
+// Builds the points of a curved (quadratic-bezier) arc between two lat/lngs
+// instead of a straight line — it bulges to one side partway along, so it
+// visually rises and falls like a flight path. The bulge is a fixed fraction
+// of the line's own length, so short hops get a gentle curve and long hops a
+// more dramatic one.
+function arcLatLngs(from, to, segments = 48) {
+  const [lat1, lon1] = from, [lat2, lon2] = to;
+  const midLat = (lat1 + lat2) / 2, midLon = (lon1 + lon2) / 2;
+  const dLat = lat2 - lat1, dLon = lon2 - lon1;
+  const dist = Math.hypot(dLat, dLon) || 0.0001;
+  const perpLat = -dLon / dist, perpLon = dLat / dist; // perpendicular unit vector
+  const bulge = dist * 0.22;
+  const ctrlLat = midLat + perpLat * bulge, ctrlLon = midLon + perpLon * bulge;
+  const pts = [];
+  for (let i = 0; i <= segments; i++) {
+    const t = i / segments, u = 1 - t;
+    pts.push([
+      u * u * lat1 + 2 * u * t * ctrlLat + t * t * lat2,
+      u * u * lon1 + 2 * u * t * ctrlLon + t * t * lon2,
+    ]);
+  }
+  return pts;
+}
+
+// Briefly animates a curved arc from a pin to "this system"'s pin — indigo/
+// dashed for an attack verdict, sky/thin for ordinary traffic — so the two
+// kinds of activity are visually distinct on the map, not just in the pin
+// color. Fired only when *new* activity of that kind is seen for the IP (not
+// on every redraw) — a lightweight, honest way to show "this is happening
+// right now" since the browser has no server-push, just polling.
 function fireFlowLine(entry, kind) {
-  if (!homeLatLng || !globeWorld) return;
+  if (!homeLatLng || !leafletMap) return;
   const isAttack = kind === "attack";
-  const arc = {
-    startLat: homeLatLng[0], startLng: homeLatLng[1],
-    endLat: entry.lat, endLng: entry.lon,
+  const line = L.polyline(arcLatLngs([entry.lat, entry.lon], homeLatLng), {
     color: isAttack ? "#5a5fe0" : "#38e0ff",
-  };
-  liveArcs.push(arc);
-  globeWorld.arcsData(liveArcs);
-  // Kept alive long enough to show a few dash-animation repeats before being
-  // removed, rather than cutting off after just one pass.
+    weight: isAttack ? 2 : 2.2,
+    opacity: isAttack ? 0.85 : 0.85,
+    className: isAttack ? "attack-line" : "normal-line",
+  }).addTo(leafletMap);
+  // Kept alive long enough to show a few pulse repeats (CSS animation cycles
+  // every 2.2s/3s) before fading, rather than cutting off after just one.
   const life = isAttack ? 6600 : 9000;
-  setTimeout(() => {
-    const i = liveArcs.indexOf(arc);
-    if (i !== -1) liveArcs.splice(i, 1);
-    globeWorld.arcsData(liveArcs);
-  }, life);
+  setTimeout(() => line.setStyle({ opacity: 0 }), life);
+  setTimeout(() => leafletMap.removeLayer(line), life + 2000);
 }
 // Kept as an alias — demo pins and older call sites use this name.
 function fireAttackLine(entry) { fireFlowLine(entry, "attack"); }
@@ -498,13 +457,10 @@ function renderGeoMap() {
 }
 
 function drawGeoPins() {
-  if (!globeWorld) return;
+  if (!leafletMap || !markerLayer) return;
   const attackerIps = new Set([...latestItems.filter(isAttack).map(i => i.source), ...demoIps]);
   const seenThisRender = new Set();
-  const RECENT_MS = 2 * 60 * 1000; // kept for "is this activity recent" checks below
-
-  const points = [];
-  if (homePoint) points.push(homePoint);
+  const RECENT_MS = 2 * 60 * 1000; // pulse a pin if it had activity in the last 2 minutes
 
   for (const [ip, entry] of geoCache.entries()) {
     if (!entry || typeof entry !== "object") continue;
@@ -512,7 +468,7 @@ function drawGeoPins() {
     const isAttacker = attackerIps.has(ip);
     const isDemo = demoIps.has(ip);
     // Demo pins have no real history in latestItems, so they carry their own
-    // canned "just happened" stats purely to preview the size/arc visuals.
+    // canned "just happened" stats purely to preview the pulse/size visuals.
     const stats = isDemo ? [] : latestItems.filter(i => i.source === ip || i.target === ip);
     const alertCount = isDemo ? 6 : stats.filter(isAttack).length;
     const lastSeen = isDemo ? new Date().toISOString()
@@ -520,19 +476,25 @@ function drawGeoPins() {
     const place = [entry.city, entry.country].filter(Boolean).join(", ") || "Location unknown";
     const isRecent = lastSeen && (Date.now() - new Date(lastSeen).getTime()) < RECENT_MS;
     // More attack verdicts from this IP → a visibly bigger pin, capped so it
-    // never overwhelms the globe. (pointRadius is in globe-radius units, not
-    // pixels — three-globe's own default is ~0.25.)
-    const size = isAttacker ? Math.min(0.9, 0.35 + Math.sqrt(alertCount) * 0.08) : 0.32;
+    // never overwhelms the map.
+    const size = isAttacker ? Math.min(28, 12 + Math.sqrt(alertCount) * 2.5) : 13;
     // Monitored pins use a brighter cyan than the site's usual sky accent —
-    // the plain sky blue read as too faint against the dark globe.
+    // the plain sky blue read as too faint on top of the tinted map tiles.
     const color = isAttacker ? "#5a5fe0" : "#38e0ff";
+    const pulseClass = isRecent ? (isAttacker ? "pulse-attacker" : "pulse-monitored") : "";
+    const popup = `<b>${isAttacker ? "Attacker" : "Monitored host"}</b><br>${ip}<br>${place}` +
+      (alertCount ? `<br>${alertCount} attack verdict${alertCount === 1 ? "" : "s"} in recent feed` : "") +
+      (lastSeen ? `<br><small>Last seen: ${formatTime(lastSeen)}</small>` : "") +
+      (isDemo ? `<br><small><i>Demo pin — not real traffic</i></small>` : "") +
+      `<br><button class="popup-view-ip" type="button">View all activity for ${ip} →</button>` +
+      `<br><a class="popup-whois-link" href="https://ipinfo.io/${ip}" target="_blank" rel="noopener noreferrer">🔍 Who owns this IP? (ipinfo.io) →</a>`;
 
     const prevCount = lastAlertCountByIp.get(ip) || 0;
     if (!geoFirstDraw && isAttacker && alertCount > prevCount && homeLatLng) fireFlowLine(entry, "attack");
     lastAlertCountByIp.set(ip, alertCount);
     // Ordinary traffic can be near-constant (streaming, browsing), so its
     // line is throttled by a cooldown instead of "new count since last draw"
-    // — otherwise a busy normal host would flood the globe with arcs.
+    // — otherwise a busy normal host would flood the map with lines.
     if (!geoFirstDraw && !isAttacker && !isDemo && isRecent && homeLatLng) {
       const lastFired = lastNormalLineAt.get(ip) || 0;
       if (Date.now() - lastFired > NORMAL_LINE_COOLDOWN_MS) {
@@ -541,20 +503,38 @@ function drawGeoPins() {
       }
     }
 
-    const point = { lat: entry.lat, lng: entry.lon, color, size, ip, place, alertCount, lastSeen, isAttacker, isDemo };
-    pointsByIp.set(ip, point);
-    points.push(point);
+    let marker = markersByIp.get(ip);
+    if (!marker) {
+      marker = L.marker([entry.lat, entry.lon], { icon: makePinIcon(color, size, pulseClass) }).addTo(markerLayer);
+      // No click->flyTo handler here: it used to fight Leaflet's own
+      // popup-open pan animation and could freeze the map mid-way through.
+      // The popup button below also stops its click from bubbling to the
+      // map and closes the popup *before* switching pages (deferred to the
+      // next tick), instead of mid-animation — that combination was the
+      // map's other freeze cause ("View all activity" hanging).
+      marker.on("popupopen", (e) => {
+        const btn = e.popup.getElement()?.querySelector(".popup-view-ip");
+        if (btn) btn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          marker.closePopup();
+          setTimeout(() => goToHuntForIp(ip), 0);
+        });
+      });
+      markersByIp.set(ip, marker);
+    } else {
+      marker.setIcon(makePinIcon(color, size, pulseClass));
+    }
+    marker.bindPopup(popup);
+    marker.bindTooltip(`${isAttacker ? "Attacker" : "Monitored"} · ${ip} · ${place}`, { className: "geo-tooltip", direction: "top" });
   }
   geoFirstDraw = false;
   // Drop pins for IPs no longer present in the cache (shouldn't normally happen, but keeps things tidy).
-  for (const ip of [...pointsByIp.keys()]) {
-    if (!seenThisRender.has(ip)) { pointsByIp.delete(ip); lastAlertCountByIp.delete(ip); lastNormalLineAt.delete(ip); }
+  for (const [ip, marker] of markersByIp.entries()) {
+    if (!seenThisRender.has(ip)) { markerLayer.removeLayer(marker); markersByIp.delete(ip); lastAlertCountByIp.delete(ip); lastNormalLineAt.delete(ip); }
   }
 
-  globeWorld.htmlElementsData(points);
-
   const status = $("#mapStatus");
-  const count = pointsByIp.size;
+  const count = markersByIp.size;
   if (status) status.textContent = count
     ? `LIVE FEED · ${count} PUBLIC IP${count === 1 ? "" : "S"} GEOLOCATED — CLICK A PIN FOR DETAILS`
     : "LIVE FEED · NO PUBLIC IPS SEEN YET";
@@ -787,7 +767,7 @@ function showPage(name) {
   }
   if (targetPage === "Dashboard") {
     fetchDetections();
-    setTimeout(() => { if (globeWorld && globeWorld.__resize) globeWorld.__resize(); }, 50);
+    setTimeout(() => { if (leafletMap) leafletMap.invalidateSize(); }, 50);
   }
   else if (PAGE_LOADERS[targetPage]) PAGE_LOADERS[targetPage]();
 }
@@ -908,7 +888,7 @@ function setSidebarCollapsed(collapsed) {
   localStorage.setItem("interceptor_sidebar_collapsed", collapsed ? "1" : "0");
   // The globe's container width just changed; make it recompute its canvas
   // size once the CSS transition finishes, or it'll look offset/clipped.
-  setTimeout(() => { if (globeWorld && globeWorld.__resize) globeWorld.__resize(); }, 220);
+  setTimeout(() => { if (leafletMap) leafletMap.invalidateSize(); }, 220);
 }
 if (collapseBtn && sidebarEl) {
   collapseBtn.addEventListener("click", () => setSidebarCollapsed(!sidebarEl.classList.contains("collapsed")));

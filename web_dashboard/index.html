@@ -7,11 +7,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <!-- Leaflet (flat 2D map) replaced by globe.gl (interactive 3D globe) below -->
-  <!-- Pre-converted land-110m GeoJSON (from the world-atlas package, via
-       topojson-client) ships alongside globe.gl.min.js in vendor/globe.gl/ —
-       the globe draws its own continents as polygons, no map tile server
-       and no photographic Earth texture is ever fetched at runtime. -->
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
+  <link rel="stylesheet" href="vendor/leaflet.markercluster/MarkerCluster.css" />
+  <link rel="stylesheet" href="vendor/leaflet.markercluster/MarkerCluster.Default.css" />
   <!-- style.css loads LAST so its dark-theme overrides (popups, tooltips,
        cluster bubble colors) always win over the vendor libraries' own
        same-specificity defaults, regardless of selector order. -->
@@ -75,11 +73,7 @@
           <article class="panel map-panel">
             <div class="panel-heading"><div><span class="live-dot"></span><b>Threat Activity Map</b></div><span class="panel-subtitle" id="mapStatus">LIVE FEED · GEO DATA NOT PROVIDED</span></div>
             <div class="map-area">
-              <div id="threatGlobe" role="img" aria-label="Interactive 3D globe with geolocated detection pins — drag to rotate in any direction, scroll to zoom, click a pin for details"></div>
-              <div class="globe-info-panel hidden" id="globeInfoPanel">
-                <button class="globe-info-close" id="globeInfoClose" aria-label="Close">✕</button>
-                <div id="globeInfoBody"></div>
-              </div>
+              <div id="leafletMap" role="img" aria-label="World map with geolocated detection pins — scroll to zoom, click a pin for details"></div>
               <div class="map-legend">
                 <span><i class="legend-pink"></i>Attacker (geolocated)</span>
                 <span><i class="legend-blue"></i>Monitored (geolocated)</span>
@@ -88,10 +82,9 @@
                 <span><i class="legend-line-normal"></i>Normal traffic path (live)</span>
                 <span id="localTrafficBadge">· 0 local-network flows (no public geolocation)</span>
                 <span id="homeLocationBadge"></span>
-                <button class="text-button" id="mapFitAll">⤢ Reset view</button>
-                <button class="text-button demo-btn" id="mapDemoBtn" title="Injects a few fake pins to preview the globe's look — not real traffic">🧪 Demo pins</button>
+                <button class="text-button" id="mapFitAll">⤢ Fit all pins</button>
+                <button class="text-button demo-btn" id="mapDemoBtn" title="Injects a few fake pins to preview the map's look — not real traffic">🧪 Demo pins</button>
                 <button class="text-button demo-btn" id="mapDemoClear" title="Removes the demo pins">✕ Clear demo</button>
-                <span class="osm-attribution">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors</span>
               </div>
               <div class="map-countries" id="topCountries"></div>
             </div>
@@ -285,7 +278,8 @@
     </main>
   </div>
   <div class="toast" id="toast" role="status"></div>
-  <script src="vendor/globe.gl/globe.gl.min.js"></script>
+  <script src="vendor/leaflet/leaflet.js"></script>
+  <script src="vendor/leaflet.markercluster/leaflet.markercluster.js"></script>
   <script src="script.js"></script>
 </body>
 </html>
