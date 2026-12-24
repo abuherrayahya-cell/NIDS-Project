@@ -828,46 +828,51 @@ async function loadSensors() {
 }
 
 // ------------------------------------------------------- engine launcher
-// Talks to nids_launcher.py (a separate always-on helper on its own port)
-// so the Sensors page can start/stop the real engine with a button.
+// Talks to nids_launcher.py (a separate always-on helper on its own port,
+// no login required) so the engine can be started/stopped with a button.
+// This control is duplicated in two places in the markup — the login
+// screen (since logging in needs the engine already running, so it must
+// be reachable BEFORE login) and the Sensors page (for afterwards) — tied
+// together here through shared classes rather than ids, so one status
+// check updates both copies at once.
 async function refreshLauncherStatus() {
-  const subtitleEl = $("#launcherSubtitle");
-  const textEl = $("#launcherStatusText");
-  const startBtn = $("#engineStartBtn");
-  const stopBtn = $("#engineStopBtn");
-  if (!textEl) return; // Sensors page not in the DOM (shouldn't happen, but safe)
+  const subtitleEls = $$(".engine-subtitle");
+  const textEls = $$(".engine-status-text");
+  const startBtns = $$(".engine-start-btn");
+  const stopBtns = $$(".engine-stop-btn");
+  if (!textEls.length) return;
   try {
     const res = await fetch(`${LAUNCHER_BASE}/status`, { cache: "no-store" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const s = await res.json();
-    if (subtitleEl) subtitleEl.textContent = "LAUNCHER REACHABLE";
+    subtitleEls.forEach(el => { el.textContent = "LAUNCHER REACHABLE"; });
+    let html, startDisabled, stopDisabled;
     if (s.running) {
-      textEl.innerHTML = `<span class="severity low">Engine running</span> (PID ${s.pid})`;
-      startBtn.disabled = true;
-      stopBtn.disabled = false;
+      html = `<span class="severity low">Engine running</span> (PID ${s.pid})`;
+      startDisabled = true; stopDisabled = false;
     } else if (!s.script_found) {
-      textEl.innerHTML = `<span class="severity high">live_bridge_v5.py not found</span> at ${s.script_path}`;
-      startBtn.disabled = true;
-      stopBtn.disabled = true;
+      html = `<span class="severity high">live_bridge_v5.py not found</span> at ${s.script_path}`;
+      startDisabled = true; stopDisabled = true;
     } else {
-      textEl.innerHTML = '<span class="status-muted">Engine stopped</span>';
-      startBtn.disabled = false;
-      stopBtn.disabled = true;
+      html = '<span class="status-muted">Engine stopped</span>';
+      startDisabled = false; stopDisabled = true;
     }
-    if (s.last_start_error) {
-      textEl.innerHTML += ` — <span class="severity high">last error: ${s.last_start_error}</span>`;
-    }
+    if (s.last_start_error) html += ` — <span class="severity high">last error: ${s.last_start_error}</span>`;
+    textEls.forEach(el => { el.innerHTML = html; });
+    startBtns.forEach(b => { b.disabled = startDisabled; });
+    stopBtns.forEach(b => { b.disabled = stopDisabled; });
   } catch {
-    if (subtitleEl) subtitleEl.textContent = "LAUNCHER NOT REACHABLE";
-    textEl.innerHTML = "Can't reach nids_launcher.py on port 5057 — is it running? (See the setup notes at the bottom of that file.)";
-    startBtn.disabled = true;
-    stopBtn.disabled = true;
+    subtitleEls.forEach(el => { el.textContent = "LAUNCHER NOT REACHABLE"; });
+    textEls.forEach(el => {
+      el.innerHTML = "Can't reach nids_launcher.py on port 5057 — is it running? (See the setup notes at the bottom of that file.)";
+    });
+    startBtns.forEach(b => { b.disabled = true; });
+    stopBtns.forEach(b => { b.disabled = true; });
   }
 }
 
-$("#engineStartBtn")?.addEventListener("click", async () => {
-  const btn = $("#engineStartBtn");
-  btn.disabled = true;
+$$(".engine-start-btn").forEach(btn => btn.addEventListener("click", async () => {
+  $$(".engine-start-btn").forEach(b => { b.disabled = true; });
   try {
     const res = await fetch(`${LAUNCHER_BASE}/start`, { method: "POST" });
     const data = await res.json().catch(() => ({}));
@@ -878,11 +883,10 @@ $("#engineStartBtn")?.addEventListener("click", async () => {
   } finally {
     refreshLauncherStatus();
   }
-});
+}));
 
-$("#engineStopBtn")?.addEventListener("click", async () => {
-  const btn = $("#engineStopBtn");
-  btn.disabled = true;
+$$(".engine-stop-btn").forEach(btn => btn.addEventListener("click", async () => {
+  $$(".engine-stop-btn").forEach(b => { b.disabled = true; });
   try {
     const res = await fetch(`${LAUNCHER_BASE}/stop`, { method: "POST" });
     const data = await res.json().catch(() => ({}));
@@ -893,9 +897,9 @@ $("#engineStopBtn")?.addEventListener("click", async () => {
   } finally {
     refreshLauncherStatus();
   }
-});
+}));
 
-$("#launcherRefreshBtn")?.addEventListener("click", refreshLauncherStatus);
+$$(".engine-refresh-btn").forEach(btn => btn.addEventListener("click", refreshLauncherStatus));
 
 // --------------------------------------------------------------- Network page
 function renderBars(container, rows, labelKey, countKey, attackHighlight) {
@@ -1137,3 +1141,10 @@ window.addEventListener("beforeunload", () => clearInterval(pollTimer));
 if (authToken) {
   getJSON(`${API_BASE}/api/sensor`).then(startApp).catch(() => { /* getJSON already showed the login screen */ });
 }
+
+// The launcher (port 5057, no login needed) is checked independently of
+// login state and kept polling even while the login screen is up — that
+// screen's own Start Engine button is exactly how you get the main API
+// running in the first place, so it can't wait for a login that depends on it.
+refreshLauncherStatus();
+setInterval(refreshLauncherStatus, 4000);
