@@ -1109,6 +1109,10 @@ body{background:#000;color:#e4edf5}
   color: #8aa0ae;
 }
 .map-legend .demo-btn:hover { color: var(--sky); border-color: var(--sky); }
+/* Required credit for the live OpenStreetMap tiles drawn on the globe surface. */
+.osm-attribution { font-size: 10px; color: #5c7584; }
+.osm-attribution a { color: #5c7584; text-decoration: underline; }
+.osm-attribution a:hover { color: var(--sky); }
 
 /* Top attack-source countries strip — derived from the same GeoIP cache
    already used for the pins, so it costs zero extra lookups. */

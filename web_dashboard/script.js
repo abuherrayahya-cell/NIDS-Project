@@ -234,7 +234,15 @@ function initMap() {
   const container = document.getElementById("threatGlobe");
   globeWorld = Globe()(container)
     .backgroundColor("rgba(0,0,0,0)")
-    .globeImageUrl("vendor/globe.gl/earth-night.jpg")
+    .globeImageUrl("vendor/globe.gl/earth-night.jpg") // base texture: shown far-out and while real tiles are still loading
+    // Real street-level map: layers live OpenStreetMap tiles (same source the old
+    // flat map used) onto the sphere's surface. three-globe auto-picks the zoom
+    // level from camera distance, so cities/streets/neighborhood names appear as
+    // you zoom in — exactly like the old 2D map, just wrapped on the globe. This
+    // needs a live internet connection at render time (the old flat map needed
+    // the same thing to fetch its tiles; this isn't a new requirement).
+    .globeTileEngineUrl((x, y, l) => `https://tile.openstreetmap.org/${l}/${x}/${y}.png`)
+    .globeTileEngineMaxLevel(18) // ~street/building-block detail; raise to 19 for max OSM detail, lower for fewer tile requests
     .showAtmosphere(true)
     .atmosphereColor("#3a6fd8")
     .atmosphereAltitude(0.18)
