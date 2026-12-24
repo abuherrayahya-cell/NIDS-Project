@@ -6,6 +6,9 @@
    note. */
 
 const API_BASE = "http://127.0.0.1:5000";
+// nids_launcher.py — a separate, tiny always-on helper (different port) that
+// can start/stop the real engine; see that file's own docstring for setup.
+const LAUNCHER_BASE = "http://127.0.0.1:5057";
 const REFRESH_INTERVAL_MS = 3000;
 const PAGE_SIZE = 50;
 
@@ -819,8 +822,80 @@ async function loadSensors() {
     $("#sensorCaptureState").textContent = "Unknown";
     $("#sensorConfig").textContent = "Cannot reach the Flask API.";
     return null;
+  } finally {
+    refreshLauncherStatus();
   }
 }
+
+// ------------------------------------------------------- engine launcher
+// Talks to nids_launcher.py (a separate always-on helper on its own port)
+// so the Sensors page can start/stop the real engine with a button.
+async function refreshLauncherStatus() {
+  const subtitleEl = $("#launcherSubtitle");
+  const textEl = $("#launcherStatusText");
+  const startBtn = $("#engineStartBtn");
+  const stopBtn = $("#engineStopBtn");
+  if (!textEl) return; // Sensors page not in the DOM (shouldn't happen, but safe)
+  try {
+    const res = await fetch(`${LAUNCHER_BASE}/status`, { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const s = await res.json();
+    if (subtitleEl) subtitleEl.textContent = "LAUNCHER REACHABLE";
+    if (s.running) {
+      textEl.innerHTML = `<span class="severity low">Engine running</span> (PID ${s.pid})`;
+      startBtn.disabled = true;
+      stopBtn.disabled = false;
+    } else if (!s.script_found) {
+      textEl.innerHTML = `<span class="severity high">live_bridge_v5.py not found</span> at ${s.script_path}`;
+      startBtn.disabled = true;
+      stopBtn.disabled = true;
+    } else {
+      textEl.innerHTML = '<span class="status-muted">Engine stopped</span>';
+      startBtn.disabled = false;
+      stopBtn.disabled = true;
+    }
+    if (s.last_start_error) {
+      textEl.innerHTML += ` — <span class="severity high">last error: ${s.last_start_error}</span>`;
+    }
+  } catch {
+    if (subtitleEl) subtitleEl.textContent = "LAUNCHER NOT REACHABLE";
+    textEl.innerHTML = "Can't reach nids_launcher.py on port 5057 — is it running? (See the setup notes at the bottom of that file.)";
+    startBtn.disabled = true;
+    stopBtn.disabled = true;
+  }
+}
+
+$("#engineStartBtn")?.addEventListener("click", async () => {
+  const btn = $("#engineStartBtn");
+  btn.disabled = true;
+  try {
+    const res = await fetch(`${LAUNCHER_BASE}/start`, { method: "POST" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.ok === false) toast(data.error || "Failed to start the engine");
+    else toast(data.already_running ? "Engine already running" : "Engine starting…");
+  } catch {
+    toast("Can't reach the launcher.");
+  } finally {
+    refreshLauncherStatus();
+  }
+});
+
+$("#engineStopBtn")?.addEventListener("click", async () => {
+  const btn = $("#engineStopBtn");
+  btn.disabled = true;
+  try {
+    const res = await fetch(`${LAUNCHER_BASE}/stop`, { method: "POST" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.ok === false) toast(data.error || "Failed to stop the engine");
+    else toast("Engine stopped");
+  } catch {
+    toast("Can't reach the launcher.");
+  } finally {
+    refreshLauncherStatus();
+  }
+});
+
+$("#launcherRefreshBtn")?.addEventListener("click", refreshLauncherStatus);
 
 // --------------------------------------------------------------- Network page
 function renderBars(container, rows, labelKey, countKey, attackHighlight) {

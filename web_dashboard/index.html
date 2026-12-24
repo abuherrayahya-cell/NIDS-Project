@@ -224,6 +224,16 @@
       </section>
 
       <section class="page hidden" id="page-Sensors">
+        <article class="panel">
+          <div class="panel-heading"><b>Engine Control</b><span class="panel-subtitle" id="launcherSubtitle">CHECKING LAUNCHER…</span></div>
+          <p class="incident-description" style="padding:16px">Starts/stops live_bridge_v5.py (the capture + AI engine) through a small always-on helper, nids_launcher.py, so you don't have to open a terminal each time. The helper must already be running — see the setup notes at the bottom of nids_launcher.py (one-time, ~2 minutes).</p>
+          <div class="incident-description" style="padding:0 16px 16px;display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+            <span id="launcherStatusText">Checking…</span>
+            <button class="text-button" id="engineStartBtn" type="button">▶ Start Engine</button>
+            <button class="text-button" id="engineStopBtn" type="button">■ Stop Engine</button>
+            <button class="text-button" id="launcherRefreshBtn" type="button">↻ Refresh</button>
+          </div>
+        </article>
         <article class="panel posture-panel">
           <div class="panel-heading"><b>Sensors</b><span class="panel-subtitle">LIVE ENGINE STATUS — NOT SIMULATED</span></div>
           <div class="posture-grid" id="sensorGrid">
