@@ -11,11 +11,6 @@ New in v5 (on top of v4's windowed-feature detection engine):
                      uptime, model, DB size) for the Sensors page
   - capture_status dict is now tracked so the API can report truthfully
     whether tshark is actually running, instead of always claiming "LIVE"
-  - email alert on every Attack verdict (see ALERT_EMAIL_* settings below),
-    with a per-source-IP cooldown so a sustained scan/flood sends one email,
-    not hundreds. Status (enabled/configured/last error) is honestly reported
-    through /api/sensor for the Integrations page - same "no fake connected
-    status" rule as the rest of this file.
 
 Run from an Administrator terminal:   python live_bridge_v5.py
 Limitation: a handful of content-based NSL-KDD features (hot, num_failed_logins,
@@ -27,18 +22,13 @@ import atexit
 import csv
 import datetime
 import io
-import ipaddress
-import secrets
 import shutil
-import smtplib
 import sqlite3
 import subprocess
 import sys
 import threading
 import time
 from collections import deque
-from email.message import EmailMessage
-from functools import wraps
 from pathlib import Path
 
 import joblib
@@ -67,38 +57,6 @@ ATTACK_CONFIDENCE_THRESHOLD = 78.0  # an "Attack" prediction below this confiden
                                      # shows a strong behavioral signal (below) - higher
                                      # precision (fewer false alarms) for somewhat lower
                                      # recall (a few more missed weak attacks).
-
-# --- Secrets (real email address, App Password, dashboard login) -------
-# These live in secrets_local.py, a file that is .gitignore'd and never
-# committed - this is the only place in the project a real password ever
-# sits, so "git add"ing this file (or anything else here) can never leak
-# it to GitHub. First run: copy secrets_local.py.example to
-# secrets_local.py and fill in your own values.
-try:
-    from secrets_local import (
-        DASHBOARD_USERNAME, DASHBOARD_PASSWORD,
-        ALERT_EMAIL_ENABLED, SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, ALERT_EMAIL_TO,
-    )
-except ImportError:
-    print("secrets_local.py not found - copy secrets_local.py.example to "
-          "secrets_local.py and fill in your own values. Using disabled "
-          "placeholder defaults for now.", file=sys.stderr)
-    DASHBOARD_USERNAME, DASHBOARD_PASSWORD = "admin", "change_me_now"
-    ALERT_EMAIL_ENABLED = False
-    SMTP_HOST, SMTP_PORT = "smtp.gmail.com", 587
-    SMTP_USER = SMTP_PASSWORD = ALERT_EMAIL_TO = ""
-ALERT_EMAIL_FROM = SMTP_USER
-ALERT_COOLDOWN_SECONDS = 300  # max one email per source IP per this many seconds,
-                               # so a sustained scan/flood sends one email, not hundreds
-
-# --- Real firewall blocking (Actions page) ------------------------------
-# Uses the built-in Windows Firewall via `netsh advfirewall` - no extra
-# library needed, but this process itself must be run from an elevated
-# ("Run as Administrator") terminal, or every block/unblock call fails with
-# an access-denied error (reported honestly through /api/sensor and
-# /api/blocklist rather than silently doing nothing). Windows-only: netsh
-# does not exist on Linux/macOS, which is detected and reported too.
-FIREWALL_RULE_PREFIX = "AI_NIDS_BLOCK_"
 # ==========================================================================
 
 FEATURE_NAMES = [
@@ -146,143 +104,12 @@ _db = None
 START_TIME = time.time()
 # Honest, truthful engine status - the Sensors/Integrations pages read this
 # directly instead of assuming the capture is always working.
-capture_status = {"running": False, "error": None, "interface": INTERFACE, "restarts": 0}
+capture_status = {"running": False, "error": None, "interface": INTERFACE}
 
 # Sliding history of finished connections: each item is a dict with
 # ts, dst, dst_port, service, is_error (True if flag was S0/REJ).
 history = deque(maxlen=HISTORY_MAXLEN)
 history_lock = threading.Lock()
-
-
-# --------------------------------------------------------------- email alert
-def _email_configured() -> bool:
-    """True only once the placeholder values above have actually been
-    replaced - so /api/sensor can honestly report 'enabled but not
-    configured' instead of silently trying (and failing) to send."""
-    placeholders = {"your_email@gmail.com", "your_16_char_app_password", ""}
-    return (SMTP_HOST not in placeholders and SMTP_USER not in placeholders
-            and SMTP_PASSWORD not in placeholders and ALERT_EMAIL_TO not in placeholders)
-
-
-alert_status = {
-    "enabled": ALERT_EMAIL_ENABLED,
-    "configured": _email_configured(),
-    "last_error": None,
-    "last_sent_at": None,
-}
-alert_lock = threading.Lock()
-last_alert_by_ip: dict[str, float] = {}
-
-
-def send_attack_alert_email(det: dict) -> None:
-    """Runs in its own thread (called from process_flow) so a slow or hung
-    SMTP connection can never delay/block the live capture pipeline."""
-    if not ALERT_EMAIL_ENABLED or not alert_status["configured"]:
-        return
-    now = time.time()
-    with alert_lock:
-        last = last_alert_by_ip.get(det["source"], 0)
-        if now - last < ALERT_COOLDOWN_SECONDS:
-            return
-        last_alert_by_ip[det["source"]] = now
-    try:
-        msg = EmailMessage()
-        msg["Subject"] = f"[AI NIDS] Attack detected from {det['source']}"
-        msg["From"] = ALERT_EMAIL_FROM
-        msg["To"] = ALERT_EMAIL_TO
-        msg.set_content(
-            "AI NIDS detected an Attack-verdict flow.\n\n"
-            f"Source:        {det['source']}\n"
-            f"Target:        {det['target']}:{det['port']} ({det['protocol']})\n"
-            f"Confidence:    {det['confidence']}%\n"
-            f"Model:         {det['model']}\n"
-            f"Time (UTC):    {det['timestamp']}\n"
-            f"Packets/Bytes: {det['packets']} / {det['bytes']} B\n\n"
-            f"(No further email for this source IP for the next "
-            f"{ALERT_COOLDOWN_SECONDS // 60} minute(s), even if it keeps attacking.)"
-        )
-        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=10) as server:
-            server.starttls()
-            server.login(SMTP_USER, SMTP_PASSWORD)
-            server.send_message(msg)
-        with alert_lock:
-            alert_status["last_error"] = None
-            alert_status["last_sent_at"] = (
-                datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"))
-    except Exception as e:
-        with alert_lock:
-            alert_status["last_error"] = str(e)
-        print(f"[email-alert] failed to send: {e}", file=sys.stderr, flush=True)
-
-
-# ----------------------------------------------------------------- firewall
-# Manual, click-to-block action from the Actions page (not automatic on
-# every Attack verdict - auto-blocking on a model's verdict risks locking
-# out real traffic on a false positive, so a person decides).
-FIREWALL_AVAILABLE = shutil.which("netsh") is not None
-firewall_lock = threading.Lock()
-blocked_ips: dict[str, dict] = {}  # ip -> {"blocked_at": iso str, "last_error": str | None}
-
-
-def _validate_blockable_ip(ip: str) -> str | None:
-    """Returns an error message if `ip` must not be blocked, else None."""
-    try:
-        obj = ipaddress.ip_address(ip)
-    except ValueError:
-        return "Not a valid IP address."
-    if obj.is_private or obj.is_loopback or obj.is_link_local or obj.is_multicast or obj.is_unspecified or obj.is_reserved:
-        return "Refusing to block a private/local/reserved address - this could lock out your own network."
-    return None
-
-
-def _run_netsh(args: list) -> tuple:
-    try:
-        result = subprocess.run(["netsh", *args], capture_output=True, text=True, timeout=10)
-        if result.returncode != 0:
-            return False, (result.stderr or result.stdout or f"netsh exited with code {result.returncode}").strip()
-        return True, ""
-    except FileNotFoundError:
-        return False, "netsh was not found - Windows Firewall blocking only works on Windows."
-    except Exception as e:
-        return False, str(e)
-
-
-def block_ip(ip: str) -> tuple:
-    err = _validate_blockable_ip(ip)
-    if err:
-        return False, err
-    if not FIREWALL_AVAILABLE:
-        return False, "netsh (Windows Firewall) is not available on this machine."
-    rule = f"{FIREWALL_RULE_PREFIX}{ip}"
-    ok_in, err_in = _run_netsh(["advfirewall", "firewall", "add", "rule",
-                                 f"name={rule}_IN", "dir=in", "action=block", f"remoteip={ip}"])
-    ok_out, err_out = _run_netsh(["advfirewall", "firewall", "add", "rule",
-                                   f"name={rule}_OUT", "dir=out", "action=block", f"remoteip={ip}"])
-    if ok_in or ok_out:
-        with firewall_lock:
-            blocked_ips[ip] = {
-                "blocked_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
-                "last_error": None if (ok_in and ok_out) else (err_in or err_out),
-            }
-        return True, (err_in or err_out or "")
-    return False, err_in or err_out or "Unknown netsh failure."
-
-
-def unblock_ip(ip: str) -> tuple:
-    rule = f"{FIREWALL_RULE_PREFIX}{ip}"
-    ok_in, err_in = _run_netsh(["advfirewall", "firewall", "delete", "rule", f"name={rule}_IN"])
-    ok_out, err_out = _run_netsh(["advfirewall", "firewall", "delete", "rule", f"name={rule}_OUT"])
-    not_found = lambda err: "no rules match" in err.lower()
-    in_clear = ok_in or not_found(err_in)
-    out_clear = ok_out or not_found(err_out)
-    if in_clear and out_clear:
-        with firewall_lock:
-            blocked_ips.pop(ip, None)
-        return True, ""
-    with firewall_lock:
-        if ip in blocked_ips:
-            blocked_ips[ip]["last_error"] = err_in or err_out
-    return False, err_in or err_out or "Unknown netsh failure."
 
 
 # ------------------------------------------------------------------ database
@@ -498,10 +325,6 @@ def process_flow(flow: Flow, active: int) -> dict:
     out["bytes"] = f"{det['bytes']} B"
     with recent_lock:
         recent.appendleft(out)
-    if det["verdict"] == "Attack":
-        # Backgrounded: a slow/hung SMTP server must never delay the sweeper
-        # thread that's classifying the *next* flow.
-        threading.Thread(target=send_attack_alert_email, args=(det,), daemon=True).start()
     tag = " (downgraded, low-confidence)" if downgraded else ""
     print(f"[{time.strftime('%H:%M:%S')}] {det['verdict'].upper()}{tag} conf={confidence} | "
           f"{flow.src}:{flow.src_port} -> {flow.dst}:{flow.dst_port} | {det['protocol']} "
@@ -566,30 +389,8 @@ def capture_loop() -> None:
         if CAPTURE_FILTER:
             cmd += ["-f", CAPTURE_FILTER]
         print("Starting capture:\n" + " ".join(cmd) + "\n", flush=True)
-        # On Windows, tshark.exe is a console-subsystem program - launching it
-        # from a parent with no console of its own (e.g. started via
-        # pythonw.exe, as the Task Scheduler setup does) makes Windows pop up
-        # a brand-new, empty console window for it. That stray window is easy
-        # to accidentally click into or close - and closing it kills tshark
-        # outright with no error text, which matches exactly what was showing
-        # up as "tshark process exited unexpectedly" with nothing useful in
-        # the log. CREATE_NO_WINDOW alone can still leave a window showing in
-        # some Wireshark/Windows builds (tshark spawns dumpcap.exe internally
-        # to do the actual capture, and that inner process can get its own
-        # fresh console), so this also forces SW_HIDE via STARTUPINFO as a
-        # second, more forceful way of saying "no visible window, ever" - the
-        # combination is the standard fix for this exact class of issue.
-        # Both are no-ops via getattr/the platform check on Linux/Mac, so this
-        # stays harmless when developed/tested there.
-        startupinfo = None
-        if sys.platform == "win32":
-            startupinfo = subprocess.STARTUPINFO()
-            startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-            startupinfo.wShowWindow = subprocess.SW_HIDE
         PROC = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                text=True, bufsize=1,
-                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                                startupinfo=startupinfo)
+                                text=True, bufsize=1)
         capture_status["running"] = True
         capture_status["error"] = None
     except Exception as e:
@@ -648,39 +449,6 @@ def _stop_tshark():
         PROC.terminate()
 
 
-def capture_supervisor() -> None:
-    """Keeps the capture alive on its own.
-
-    tshark can exit on its own mid-run (a Wi-Fi adapter dropping out,
-    power-management putting it to sleep, a driver/antivirus hiccup) with
-    no useful error text - capture_loop() just sees its stdout pipe close.
-    Before this, capture_status['running'] simply stayed False forever
-    after that, and the only way back was a full manual Stop/Start of the
-    whole engine. This instead calls capture_loop() again automatically
-    after a short pause, so a one-off tshark crash heals itself.
-
-    Backoff starts at 2s and doubles up to a 30s ceiling if it keeps
-    crashing quickly (so a persistent failure - e.g. the interface really
-    is gone - doesn't spin hot), but resets back to 2s once a run has
-    stayed up for over a minute, so a single rare blip after hours of
-    healthy capture is retried immediately rather than being punished by
-    whatever backoff a much earlier failure left behind.
-    """
-    backoff = 2
-    while True:
-        started = time.time()
-        capture_loop()
-        ran_for = time.time() - started
-        capture_status["restarts"] += 1
-        if ran_for > 60:
-            backoff = 2
-        print(f"[capture] tshark stopped after {ran_for:.0f}s - "
-              f"restarting in {backoff}s (restart #{capture_status['restarts']})...",
-              flush=True)
-        time.sleep(backoff)
-        backoff = min(backoff * 2, 30)
-
-
 # ---------------------------------------------------------------------- Flask
 app = Flask(__name__)
 
@@ -688,56 +456,11 @@ app = Flask(__name__)
 @app.after_request
 def add_cors(resp):
     resp.headers["Access-Control-Allow-Origin"] = "*"
-    resp.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
-    resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
     resp.headers["Cache-Control"] = "no-store"
     return resp
 
 
-# ------------------------------------------------------------------- login
-# Single fixed admin account (no user database) - a random bearer token is
-# issued on successful login and held in memory only, so every token is
-# invalidated whenever this process restarts (acceptable for a one-machine
-# grad-project dashboard; just log in again).
-valid_tokens: set[str] = set()
-tokens_lock = threading.Lock()
-
-
-def require_login(route):
-    @wraps(route)
-    def wrapped(*args, **kwargs):
-        auth = request.headers.get("Authorization", "")
-        token = auth[7:] if auth.startswith("Bearer ") else ""
-        with tokens_lock:
-            ok = bool(token) and token in valid_tokens
-        if not ok:
-            return jsonify({"error": "unauthorized"}), 401
-        return route(*args, **kwargs)
-    return wrapped
-
-
-@app.post("/api/login")
-def api_login():
-    body = request.get_json(silent=True) or {}
-    if body.get("username") == DASHBOARD_USERNAME and body.get("password") == DASHBOARD_PASSWORD:
-        token = secrets.token_hex(24)
-        with tokens_lock:
-            valid_tokens.add(token)
-        return jsonify({"token": token})
-    return jsonify({"error": "invalid username or password"}), 401
-
-
-@app.post("/api/logout")
-def api_logout():
-    auth = request.headers.get("Authorization", "")
-    token = auth[7:] if auth.startswith("Bearer ") else ""
-    with tokens_lock:
-        valid_tokens.discard(token)
-    return jsonify({"ok": True})
-
-
 @app.get("/api/detections")
-@require_login
 def api_detections():
     with recent_lock:
         items = list(recent)
@@ -745,7 +468,6 @@ def api_detections():
 
 
 @app.get("/api/export")
-@require_login
 def api_export():
     buf = io.StringIO()
     w = csv.writer(buf)
@@ -766,7 +488,6 @@ def is_private_ip(ip: str) -> bool:
 
 
 @app.get("/api/history")
-@require_login
 def api_history():
     """Full, filterable history from SQLite (not just the in-memory last 50).
     Query params: limit (<=2000, default 200), offset, verdict (Attack/Normal/All),
@@ -800,7 +521,6 @@ def api_history():
 
 
 @app.get("/api/threats")
-@require_login
 def api_threats():
     """Attacker IPs aggregated from the real detection history (for the
     Threats page) - every number here is computed from stored rows, nothing
@@ -828,7 +548,6 @@ def api_threats():
 
 
 @app.get("/api/network")
-@require_login
 def api_network():
     """Protocol / verdict / port breakdown for the Network page - straight
     aggregates over the stored detections, no placeholder numbers."""
@@ -850,7 +569,6 @@ def api_network():
 
 
 @app.get("/api/sensor")
-@require_login
 def api_sensor():
     """Real engine/system status for the Sensors and Integrations pages.
     Every field here reflects this process's actual state - nothing is
@@ -859,7 +577,6 @@ def api_sensor():
         "interface": capture_status["interface"],
         "capture_running": capture_status["running"],
         "capture_error": capture_status["error"],
-        "capture_restarts": capture_status["restarts"],
         "model_name": MODEL_NAME,
         "model_file": str(MODEL_FILE),
         "db_file": str(DB_FILE),
@@ -870,55 +587,14 @@ def api_sensor():
         "host": HOST, "port": PORT,
         "attack_confidence_threshold": ATTACK_CONFIDENCE_THRESHOLD,
         "flow_timeout_seconds": FLOW_TIMEOUT_SECONDS,
-        "email_alerts_enabled": alert_status["enabled"],
-        "email_alerts_configured": alert_status["configured"],
-        "email_alerts_last_error": alert_status["last_error"],
-        "email_alerts_last_sent_at": alert_status["last_sent_at"],
-        "email_alerts_cooldown_seconds": ALERT_COOLDOWN_SECONDS,
-        "firewall_available": FIREWALL_AVAILABLE,
-        "blocked_ip_count": len(blocked_ips),
     })
-
-
-@app.get("/api/blocklist")
-@require_login
-def api_blocklist():
-    with firewall_lock:
-        items = [{"ip": ip, **info} for ip, info in blocked_ips.items()]
-    return jsonify({"items": items, "firewall_available": FIREWALL_AVAILABLE})
-
-
-@app.post("/api/block")
-@require_login
-def api_block():
-    body = request.get_json(silent=True) or {}
-    ip = str(body.get("ip", "")).strip()
-    if not ip:
-        return jsonify({"error": "Missing 'ip'."}), 400
-    ok, err = block_ip(ip)
-    if not ok:
-        return jsonify({"error": err}), 400
-    return jsonify({"ok": True, "ip": ip, "warning": err or None})
-
-
-@app.post("/api/unblock")
-@require_login
-def api_unblock():
-    body = request.get_json(silent=True) or {}
-    ip = str(body.get("ip", "")).strip()
-    if not ip:
-        return jsonify({"error": "Missing 'ip'."}), 400
-    ok, err = unblock_ip(ip)
-    if not ok:
-        return jsonify({"error": err}), 400
-    return jsonify({"ok": True, "ip": ip})
 
 
 def main() -> None:
     init_db()
     load_model()
     print(f"Model: {MODEL_NAME} | DB: {DB_FILE}")
-    threading.Thread(target=capture_supervisor, daemon=True).start()
+    threading.Thread(target=capture_loop, daemon=True).start()
     print(f"API running on http://{HOST}:{PORT}  "
           f"(detections, history, threats, network, sensor, export)  (Ctrl+C to stop)\n", flush=True)
     app.run(host=HOST, port=PORT, threaded=True, debug=False)

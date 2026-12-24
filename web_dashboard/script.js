@@ -1,20 +1,12 @@
 /* Interceptor live dashboard — consumes the real Flask API (live_bridge_v5.py).
    Every number on every page comes from /api/* ; nothing here is simulated.
-   The one approximation left is the map's pin placement (lat/long based,
-   approximate against the stylized illustration) — the Actions page's
-   "Block" button is a real Windows Firewall rule via netsh, not a local
-   note. */
+   The exceptions are clearly labeled in the UI: the Actions watchlist (a
+   browser-only note, not a real firewall block) and the map's pin placement
+   (lat/long based, approximate against the stylized illustration). */
 
 const API_BASE = "http://127.0.0.1:5000";
 const REFRESH_INTERVAL_MS = 3000;
 const PAGE_SIZE = 50;
-
-// --- Login (single fixed admin account, token held in memory on the
-// server only — restarting live_bridge_v5.py invalidates every token, which
-// just bounces the dashboard back to the login screen, handled below). ---
-const AUTH_TOKEN_KEY = "ai_nids_token";
-const AUTH_USERNAME_KEY = "ai_nids_username";
-let authToken = localStorage.getItem(AUTH_TOKEN_KEY) || null;
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
@@ -101,91 +93,10 @@ function detectionTitle(item) {
   return `${safe(item.verdict, "Unknown")}: ${safe(item.type, "Network Flow")}`;
 }
 async function getJSON(url) {
-  const headers = authToken ? { Authorization: `Bearer ${authToken}` } : {};
-  const response = await fetch(url, { cache: "no-store", headers });
-  if (response.status === 401) {
-    showLoginOverlay("Session expired — please log in again.");
-    throw new Error("Unauthorized");
-  }
+  const response = await fetch(url, { cache: "no-store" });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return response.json();
 }
-
-// ------------------------------------------------------------------- login
-function showLoginOverlay(message) {
-  authToken = null;
-  localStorage.removeItem(AUTH_TOKEN_KEY);
-  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
-  const overlay = $("#loginOverlay");
-  if (!overlay) return;
-  overlay.classList.remove("hidden");
-  const err = $("#loginError");
-  if (err) err.textContent = message || "";
-  setTimeout(() => $("#loginUsername")?.focus(), 50);
-}
-function hideLoginOverlay() {
-  $("#loginOverlay")?.classList.add("hidden");
-  const u = $("#usersUsername");
-  if (u) u.textContent = localStorage.getItem(AUTH_USERNAME_KEY) || "admin";
-}
-function startApp() {
-  hideLoginOverlay();
-  pollCurrentPage();
-  pollTimer = setInterval(pollCurrentPage, REFRESH_INTERVAL_MS);
-}
-
-$("#loginForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const username = $("#loginUsername").value.trim();
-  const password = $("#loginPassword").value;
-  const btn = $("#loginSubmit");
-  const err = $("#loginError");
-  err.textContent = "";
-  btn.disabled = true;
-  try {
-    const res = await fetch(`${API_BASE}/api/login`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username, password }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) { err.textContent = data.error || "Login failed"; return; }
-    authToken = data.token;
-    localStorage.setItem(AUTH_TOKEN_KEY, authToken);
-    localStorage.setItem(AUTH_USERNAME_KEY, username);
-    startApp();
-  } catch {
-    err.textContent = "Cannot reach the API at 127.0.0.1:5000 — is live_bridge_v5.py running?";
-  } finally {
-    btn.disabled = false;
-  }
-});
-
-$("#logoutBtn")?.addEventListener("click", async () => {
-  try {
-    await fetch(`${API_BASE}/api/logout`, { method: "POST", headers: { Authorization: `Bearer ${authToken}` } });
-  } catch { /* logging out locally still works even if the API is unreachable */ }
-  showLoginOverlay("Logged out.");
-});
-
-$("#exportCsvBtn")?.addEventListener("click", async () => {
-  try {
-    const res = await fetch(`${API_BASE}/api/export`, { headers: { Authorization: `Bearer ${authToken}` } });
-    if (res.status === 401) { showLoginOverlay("Session expired — please log in again."); return; }
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "nids_report.csv";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-  } catch {
-    toast("Export failed — is the API running?");
-  }
-});
 
 // -------------------------------------------------------------- Dashboard page
 function visibleItems() {
@@ -729,65 +640,37 @@ async function loadThreats() {
 }
 
 // ---------------------------------------------------------------- Actions page
+function getWatchlist() {
+  try { return JSON.parse(localStorage.getItem("interceptor_watchlist") || "[]"); }
+  catch { return []; }
+}
+function setWatchlist(list) {
+  localStorage.setItem("interceptor_watchlist", JSON.stringify(list));
+}
 async function loadActions() {
   const tbody = $("#actionsTable");
-  const subtitleEl = $("#actionsSubtitle");
-  const descEl = $("#actionsDescription");
   try {
-    const [threats, blocklist] = await Promise.all([
-      getJSON(`${API_BASE}/api/threats`),
-      getJSON(`${API_BASE}/api/blocklist`),
-    ]);
-    if (subtitleEl) {
-      subtitleEl.textContent = blocklist.firewall_available
-        ? "WINDOWS FIREWALL — REAL BLOCKING"
-        : "WINDOWS FIREWALL — UNAVAILABLE ON THIS MACHINE";
-    }
-    if (descEl && !blocklist.firewall_available) {
-      descEl.textContent = "netsh (Windows Firewall) was not found on this machine, so blocking is disabled here — this feature only works when live_bridge_v5.py runs on Windows.";
-    }
-    const blockedMap = new Map(blocklist.items.map(b => [b.ip, b]));
-    if (!threats.items.length) {
+    const payload = await getJSON(`${API_BASE}/api/threats`);
+    const watchlist = getWatchlist();
+    if (!payload.items.length) {
       tbody.innerHTML = '<tr><td colspan="5" class="empty-state">No attacker IPs recorded yet.</td></tr>';
       return;
     }
-    tbody.innerHTML = threats.items.slice(0, 30).map(item => {
-      const blocked = blockedMap.get(item.source);
-      let statusHtml, actionHtml;
-      if (blocked && !blocked.last_error) {
-        statusHtml = `<span class="severity low">Blocked${blocked.blocked_at ? " · " + formatTime(blocked.blocked_at) : ""}</span>`;
-        actionHtml = `<button class="text-button block-toggle" data-action="unblock">Unblock</button>`;
-      } else if (blocked && blocked.last_error) {
-        statusHtml = `<span class="severity high">Block failed</span>`;
-        actionHtml = `<button class="text-button block-toggle" data-action="block">Retry block</button>`;
-      } else {
-        statusHtml = `<span class="status-muted">Not blocked</span>`;
-        actionHtml = `<button class="text-button block-toggle" data-action="block">Block</button>`;
-      }
+    tbody.innerHTML = payload.items.slice(0, 30).map(item => {
+      const watched = watchlist.includes(item.source);
       return `<tr data-ip="${item.source}">
         <td class="ip">${item.source}</td><td>${item.alerts}</td><td>${formatTime(item.last_seen)}</td>
-        <td>${statusHtml}</td><td>${actionHtml}</td>
+        <td><span class="watchlist-chip ${watched ? "active" : ""}">${watched ? "On local watchlist" : "Not watched"}</span></td>
+        <td><button class="text-button watch-toggle">${watched ? "Remove" : "Add to watchlist (local only)"}</button></td>
       </tr>`;
     }).join("");
-    $$(".block-toggle", tbody).forEach(btn => btn.addEventListener("click", async () => {
+    $$(".watch-toggle", tbody).forEach(btn => btn.addEventListener("click", () => {
       const ip = btn.closest("tr").dataset.ip;
-      const action = btn.dataset.action;
-      btn.disabled = true;
-      try {
-        const res = await fetch(`${API_BASE}/api/${action}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
-          body: JSON.stringify({ ip }),
-        });
-        if (res.status === 401) { showLoginOverlay("Session expired — please log in again."); return; }
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) toast(data.error || `Failed to ${action} ${ip}`);
-        else toast(action === "block" ? `${ip} blocked on Windows Firewall` : `${ip} unblocked`);
-      } catch {
-        toast("Cannot reach the API.");
-      } finally {
-        loadActions();
-      }
+      let list = getWatchlist();
+      if (list.includes(ip)) { list = list.filter(x => x !== ip); toast(`${ip} removed from local watchlist`); }
+      else { list.push(ip); toast(`${ip} added to local watchlist (browser-only note)`); }
+      setWatchlist(list);
+      loadActions();
     }));
   } catch (e) {
     tbody.innerHTML = '<tr><td colspan="5" class="empty-state">Cannot reach the Flask API.</td></tr>';
@@ -798,9 +681,7 @@ async function loadActions() {
 async function loadSensors() {
   try {
     const s = await getJSON(`${API_BASE}/api/sensor`);
-    $("#sensorCaptureState").textContent = s.capture_running
-      ? "Running"
-      : "Restarting..." + (s.capture_restarts ? ` (auto-recovered ${s.capture_restarts}x)` : "");
+    $("#sensorCaptureState").textContent = s.capture_running ? "Running" : "Stopped";
     $("#sensorInterface").textContent = `interface ${s.interface}`;
     $("#sensorUptime").textContent = formatUptime(s.uptime_seconds);
     $("#sensorStarted").textContent = `since ${formatTime(s.started_at)}`;
@@ -855,57 +736,14 @@ async function loadIntegrations() {
   const s = await loadSensors().catch(() => null);
   const capEl = $("#intCaptureStatus");
   const modEl = $("#intModelStatus");
-  const alertStatusEl = $("#intAlertStatus");
-  const alertDetailEl = $("#intAlertDetail");
-  const fwStatusEl = $("#intFirewallStatus");
-  const fwDetailEl = $("#intFirewallDetail");
   if (s) {
-    const restartNote = s.capture_restarts
-      ? ` <span class="status-muted">(auto-recovered ${s.capture_restarts} time${s.capture_restarts === 1 ? "" : "s"})</span>`
-      : "";
     capEl.innerHTML = s.capture_running
-      ? `<span class="severity low">Running</span>${restartNote}`
-      : `<span class="severity high">Restarting...${s.capture_error ? " (" + s.capture_error + ")" : ""}</span>${restartNote}`;
+      ? '<span class="severity low">Running</span>'
+      : `<span class="severity high">Stopped${s.capture_error ? ": " + s.capture_error : ""}</span>`;
     modEl.innerHTML = `<span class="severity low">Loaded (${s.model_name})</span>`;
-
-    // Honest status for the email-alert feature (live_bridge_v5.py) — never
-    // claims "connected" unless an email has actually sent successfully.
-    if (!s.email_alerts_enabled) {
-      alertStatusEl.innerHTML = '<span class="status-muted">Not enabled</span>';
-      alertDetailEl.textContent = "Set ALERT_EMAIL_ENABLED = True in live_bridge_v5.py to turn this on.";
-    } else if (!s.email_alerts_configured) {
-      alertStatusEl.innerHTML = '<span class="severity medium">Enabled, not configured</span>';
-      alertDetailEl.textContent = "Fill in SMTP_USER / SMTP_PASSWORD / ALERT_EMAIL_TO in live_bridge_v5.py to finish setup.";
-    } else if (s.email_alerts_last_error) {
-      alertStatusEl.innerHTML = '<span class="severity high">Error</span>';
-      alertDetailEl.textContent = s.email_alerts_last_error;
-    } else {
-      alertStatusEl.innerHTML = '<span class="severity low">Active</span>';
-      const cooldownMin = Math.round((s.email_alerts_cooldown_seconds || 300) / 60);
-      alertDetailEl.textContent = s.email_alerts_last_sent_at
-        ? `Max 1 email per source IP every ${cooldownMin} min. Last sent: ${formatTime(s.email_alerts_last_sent_at)}`
-        : `Max 1 email per source IP every ${cooldownMin} min. No Attack verdict has fired one yet.`;
-    }
-
-    // Honest status for the Windows Firewall blocking feature (Actions page)
-    // — distinguishes "no OS support here" from "blocked IPs right now".
-    if (!s.firewall_available) {
-      fwStatusEl.innerHTML = '<span class="status-muted">Unavailable</span>';
-      fwDetailEl.textContent = "netsh was not found — this feature only works when live_bridge_v5.py runs on Windows.";
-    } else if (s.blocked_ip_count > 0) {
-      fwStatusEl.innerHTML = '<span class="severity low">Active</span>';
-      fwDetailEl.textContent = `${s.blocked_ip_count} IP${s.blocked_ip_count === 1 ? "" : "s"} currently blocked. Manage them from the Actions page.`;
-    } else {
-      fwStatusEl.innerHTML = '<span class="severity low">Ready</span>';
-      fwDetailEl.textContent = "Windows Firewall is reachable via netsh. No IPs blocked yet — use the Actions page.";
-    }
   } else {
     capEl.innerHTML = '<span class="severity high">Unreachable</span>';
     modEl.innerHTML = '<span class="severity high">Unknown</span>';
-    alertStatusEl.innerHTML = '<span class="severity high">Unreachable</span>';
-    alertDetailEl.textContent = "—";
-    fwStatusEl.innerHTML = '<span class="severity high">Unreachable</span>';
-    fwDetailEl.textContent = "—";
   }
 }
 
@@ -1057,13 +895,7 @@ if (collapseBtn && sidebarEl) {
   setSidebarCollapsed(localStorage.getItem("interceptor_sidebar_collapsed") === "1");
 }
 
-// Require a verified login before starting the live poll loop. A token left
-// over from a previous session is tried once against a real endpoint first
-// (the API process may have restarted since, which invalidates every
-// token); getJSON()'s own 401 handling bounces back to the login screen if
-// it no longer works, and the login overlay is visible by default in the
-// markup, so there's nothing to do here when there's no stored token.
+// Start immediately and poll every few seconds.
+pollCurrentPage();
+pollTimer = setInterval(pollCurrentPage, REFRESH_INTERVAL_MS);
 window.addEventListener("beforeunload", () => clearInterval(pollTimer));
-if (authToken) {
-  getJSON(`${API_BASE}/api/sensor`).then(startApp).catch(() => { /* getJSON already showed the login screen */ });
-}

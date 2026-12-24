@@ -16,23 +16,6 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <!-- Visible by default (no "hidden" class) so the dashboard never flashes
-       on screen before login is confirmed; script.js hides it only once a
-       token has actually been verified against the API. -->
-  <div class="login-overlay" id="loginOverlay">
-    <form class="login-card" id="loginForm">
-      <div class="login-brand"><span class="brand-mark">⬟</span><span class="brand-text"><strong>AI NIDS</strong><small>by Cyber Net</small></span></div>
-      <h2>Sign in</h2>
-      <label>Username<input type="text" id="loginUsername" autocomplete="username" required /></label>
-      <label>Password<input type="password" id="loginPassword" autocomplete="current-password" required /></label>
-      <div class="login-error" id="loginError"></div>
-      <button type="submit" id="loginSubmit">Log in</button>
-      <!-- Logging in needs live_bridge_v5.py (the main API) already running.
-           No in-browser "Start Engine" button anymore — run it manually
-           first (e.g. from VS Code), same as before the web launcher. -->
-      <p class="login-hint">Make sure <code>live_bridge_v5.py</code> is running first.</p>
-    </form>
-  </div>
   <div class="app-shell">
     <aside class="sidebar">
       <a class="brand" href="#" aria-label="AI NIDS home">
@@ -60,7 +43,7 @@
         <div class="search-wrap"><span>⌕</span><input id="globalSearch" type="search" placeholder="Search alerts, IPs, threats..." /></div>
         <div class="top-actions">
           <span class="api-status" id="apiStatus"><i></i> API CONNECTING</span>
-          <button class="export-link" id="exportCsvBtn" type="button">⇩ Export CSV</button>
+          <a class="export-link" href="http://127.0.0.1:5000/api/export" target="_blank" rel="noopener">⇩ Export CSV</a>
           <button class="admin-pill" id="adminToggle">◉ &nbsp; ADMIN MODE</button>
           <button class="user-menu"><span class="avatar">A</span><span><b>Admin User</b><small>admin@interceptor.io</small></span><span>⌄</span></button>
         </div>
@@ -183,8 +166,8 @@
 
       <section class="page hidden" id="page-Actions">
         <article class="panel">
-          <div class="panel-heading"><b>Actions</b><span class="panel-subtitle" id="actionsSubtitle">WINDOWS FIREWALL — REAL BLOCKING</span></div>
-          <p class="incident-description" style="padding:16px" id="actionsDescription">"Block" below adds two real Windows Firewall rules (inbound + outbound) for that IP via <code>netsh advfirewall</code> — it actually drops that IP's traffic on this machine. live_bridge_v5.py must run in an elevated ("Run as Administrator") terminal, or blocking will fail with an honest error here.</p>
+          <div class="panel-heading"><b>Actions</b><span class="panel-subtitle">LOCAL WATCHLIST — NOT CONNECTED TO A FIREWALL</span></div>
+          <p class="incident-description" style="padding:16px">This project has no firewall or network-blocking integration. "Add to watchlist" below only saves a note in this browser (localStorage) — it does not block any traffic. Treat this as a reviewer workflow aid, not an active defense.</p>
           <div class="table-scroll">
             <table>
               <thead><tr><th>Attacker IP</th><th>Alerts</th><th>Last Active</th><th>Status</th><th>Action</th></tr></thead>
@@ -271,8 +254,8 @@
               <tbody id="integrationsTable">
                 <tr><td>TShark / Wireshark capture</td><td id="intCaptureStatus">—</td><td>This is the actual packet-capture engine feeding the model.</td></tr>
                 <tr><td>AI model (scikit-learn)</td><td id="intModelStatus">—</td><td>Loaded once at startup; see Sensors for the model name.</td></tr>
-                <tr><td>Firewall blocking (Windows Firewall)</td><td id="intFirewallStatus">—</td><td id="intFirewallDetail">—</td></tr>
-                <tr><td>Email alert on Attack verdict</td><td id="intAlertStatus">—</td><td id="intAlertDetail">—</td></tr>
+                <tr><td>Firewall / auto-block</td><td><span class="status-muted">Not integrated</span></td><td>No connection to any firewall exists in this project.</td></tr>
+                <tr><td>SIEM / email / Slack alerts</td><td><span class="status-muted">Not integrated</span></td><td>Detections are only available via this dashboard and the SQLite log.</td></tr>
                 <tr><td>GeoIP lookup (dashboard map)</td><td><span class="severity medium">Client-side, best-effort</span></td><td>Public IPs are geolocated in your browser via ipapi.co; private IPs cannot be geolocated.</td></tr>
               </tbody>
             </table>
@@ -282,12 +265,12 @@
 
       <section class="page hidden" id="page-Users">
         <article class="panel table-panel">
-          <div class="panel-heading"><b>Users</b><span class="panel-subtitle">SINGLE FIXED ADMIN ACCOUNT — NO USER DATABASE</span></div>
-          <p class="incident-description" style="padding:16px">This project has one shared admin login — a username/password pair checked against fixed values in live_bridge_v5.py — not a full multi-user system with a database.</p>
+          <div class="panel-heading"><b>Users</b><span class="panel-subtitle">SINGLE LOCAL ADMIN — NO MULTI-USER SYSTEM</span></div>
+          <p class="incident-description" style="padding:16px">This project has no user database or authentication system. The account below is a fixed display value, not a real login.</p>
           <div class="table-scroll">
             <table>
-              <thead><tr><th>Username</th><th>Role</th><th>Status</th><th>Action</th></tr></thead>
-              <tbody><tr><td id="usersUsername">admin</td><td>Owner</td><td><span class="severity low">Logged in</span></td><td><button class="text-button" id="logoutBtn" type="button">Log out</button></td></tr></tbody>
+              <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th></tr></thead>
+              <tbody><tr><td>Admin User</td><td>admin@interceptor.io</td><td>Owner</td><td><span class="severity low">Local session</span></td></tr></tbody>
             </table>
           </div>
         </article>
