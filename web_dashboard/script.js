@@ -736,14 +736,37 @@ async function loadIntegrations() {
   const s = await loadSensors().catch(() => null);
   const capEl = $("#intCaptureStatus");
   const modEl = $("#intModelStatus");
+  const alertStatusEl = $("#intAlertStatus");
+  const alertDetailEl = $("#intAlertDetail");
   if (s) {
     capEl.innerHTML = s.capture_running
       ? '<span class="severity low">Running</span>'
       : `<span class="severity high">Stopped${s.capture_error ? ": " + s.capture_error : ""}</span>`;
     modEl.innerHTML = `<span class="severity low">Loaded (${s.model_name})</span>`;
+
+    // Honest status for the email-alert feature (live_bridge_v5.py) — never
+    // claims "connected" unless an email has actually sent successfully.
+    if (!s.email_alerts_enabled) {
+      alertStatusEl.innerHTML = '<span class="status-muted">Not enabled</span>';
+      alertDetailEl.textContent = "Set ALERT_EMAIL_ENABLED = True in live_bridge_v5.py to turn this on.";
+    } else if (!s.email_alerts_configured) {
+      alertStatusEl.innerHTML = '<span class="severity medium">Enabled, not configured</span>';
+      alertDetailEl.textContent = "Fill in SMTP_USER / SMTP_PASSWORD / ALERT_EMAIL_TO in live_bridge_v5.py to finish setup.";
+    } else if (s.email_alerts_last_error) {
+      alertStatusEl.innerHTML = '<span class="severity high">Error</span>';
+      alertDetailEl.textContent = s.email_alerts_last_error;
+    } else {
+      alertStatusEl.innerHTML = '<span class="severity low">Active</span>';
+      const cooldownMin = Math.round((s.email_alerts_cooldown_seconds || 300) / 60);
+      alertDetailEl.textContent = s.email_alerts_last_sent_at
+        ? `Max 1 email per source IP every ${cooldownMin} min. Last sent: ${formatTime(s.email_alerts_last_sent_at)}`
+        : `Max 1 email per source IP every ${cooldownMin} min. No Attack verdict has fired one yet.`;
+    }
   } else {
     capEl.innerHTML = '<span class="severity high">Unreachable</span>';
     modEl.innerHTML = '<span class="severity high">Unknown</span>';
+    alertStatusEl.innerHTML = '<span class="severity high">Unreachable</span>';
+    alertDetailEl.textContent = "—";
   }
 }
 
