@@ -1,4 +1,7 @@
 
+# Local secrets - real passwords/App Passwords, never commit this
+secrets_local.py
+
 # Python cache
 __pycache__/
 *.py[cod]

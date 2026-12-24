@@ -68,27 +68,28 @@ ATTACK_CONFIDENCE_THRESHOLD = 78.0  # an "Attack" prediction below this confiden
                                      # precision (fewer false alarms) for somewhat lower
                                      # recall (a few more missed weak attacks).
 
-# --- Email alert on every Attack-verdict detection ---------------------
-# Off by default. To enable: set ALERT_EMAIL_ENABLED = True and fill in the
-# SMTP_* / ALERT_EMAIL_* values below.
-# Gmail users: use an "App Password" (myaccount.google.com/apppasswords),
-# not your real Gmail password - Gmail rejects plain-password SMTP logins.
-ALERT_EMAIL_ENABLED = False
-SMTP_HOST = "smtp.gmail.com"
-SMTP_PORT = 587
-SMTP_USER = "your_email@gmail.com"
-SMTP_PASSWORD = "your_16_char_app_password"
+# --- Secrets (real email address, App Password, dashboard login) -------
+# These live in secrets_local.py, a file that is .gitignore'd and never
+# committed - this is the only place in the project a real password ever
+# sits, so "git add"ing this file (or anything else here) can never leak
+# it to GitHub. First run: copy secrets_local.py.example to
+# secrets_local.py and fill in your own values.
+try:
+    from secrets_local import (
+        DASHBOARD_USERNAME, DASHBOARD_PASSWORD,
+        ALERT_EMAIL_ENABLED, SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, ALERT_EMAIL_TO,
+    )
+except ImportError:
+    print("secrets_local.py not found - copy secrets_local.py.example to "
+          "secrets_local.py and fill in your own values. Using disabled "
+          "placeholder defaults for now.", file=sys.stderr)
+    DASHBOARD_USERNAME, DASHBOARD_PASSWORD = "admin", "change_me_now"
+    ALERT_EMAIL_ENABLED = False
+    SMTP_HOST, SMTP_PORT = "smtp.gmail.com", 587
+    SMTP_USER = SMTP_PASSWORD = ALERT_EMAIL_TO = ""
 ALERT_EMAIL_FROM = SMTP_USER
-ALERT_EMAIL_TO = "your_email@gmail.com"
 ALERT_COOLDOWN_SECONDS = 300  # max one email per source IP per this many seconds,
                                # so a sustained scan/flood sends one email, not hundreds
-
-# --- Dashboard login (single fixed admin account, no user database) ----
-# CHANGE DASHBOARD_PASSWORD before leaving this running anywhere reachable
-# beyond your own machine - this is a grad-project-level login (one shared
-# plaintext password checked in this file), not production-grade auth.
-DASHBOARD_USERNAME = "admin"
-DASHBOARD_PASSWORD = "admin"
 
 # --- Real firewall blocking (Actions page) ------------------------------
 # Uses the built-in Windows Firewall via `netsh advfirewall` - no extra
