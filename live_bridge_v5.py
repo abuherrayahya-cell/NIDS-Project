@@ -88,7 +88,7 @@ ALERT_COOLDOWN_SECONDS = 300  # max one email per source IP per this many second
 # beyond your own machine - this is a grad-project-level login (one shared
 # plaintext password checked in this file), not production-grade auth.
 DASHBOARD_USERNAME = "admin"
-DASHBOARD_PASSWORD = "change_me_now"
+DASHBOARD_PASSWORD = "admin"
 
 # --- Real firewall blocking (Actions page) ------------------------------
 # Uses the built-in Windows Firewall via `netsh advfirewall` - no extra
