@@ -7,7 +7,6 @@
 
 const API_BASE = "http://127.0.0.1:5000";
 const REFRESH_INTERVAL_MS = 3000;
-const PAGE_SIZE = 50;
 
 // --- Login (single fixed admin account, token held in memory on the
 // server only — restarting live_bridge_v5.py invalidates every token, which
@@ -19,16 +18,11 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
 let latestItems = [];           // last 50, from /api/detections (Dashboard)
-let selectedDetectionId = null;
-let currentFilter = "All";      // Dashboard alert-list severity filter
-let searchTerm = "";            // Dashboard global search
 let currentPage = "Dashboard";
 let pollTimer = null;
 
 // --- Hunt / Detections page local state ---
 let huntVerdict = "All";
-let detVerdict = "All";
-let detOffset = 0;
 
 // --- Geolocation (client-side, best-effort) ---
 const geoCache = new Map();     // ip -> {lat, lon} | "private" | "pending" | "failed"
@@ -87,18 +81,8 @@ function formatUptime(seconds) {
   if (m > 0) return `${m}m ${s}s`;
   return `${s}s`;
 }
-function severityClass(value) {
-  const v = String(value || "Low").toLowerCase();
-  if (v === "critical") return "critical";
-  if (v === "high") return "high";
-  if (v === "medium") return "medium";
-  return "low";
-}
 function isAttack(item) {
   return String(item.verdict || "").toLowerCase() === "attack";
-}
-function detectionTitle(item) {
-  return `${safe(item.verdict, "Unknown")}: ${safe(item.type, "Network Flow")}`;
 }
 async function getJSON(url) {
   const headers = authToken ? { Authorization: `Bearer ${authToken}` } : {};
@@ -114,6 +98,8 @@ async function getJSON(url) {
 // ------------------------------------------------------------------- login
 function showLoginOverlay(message) {
   authToken = null;
+  if (replayTimer) stopReplay();
+  lastAlarmId = null;
   localStorage.removeItem(AUTH_TOKEN_KEY);
   if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
   const overlay = $("#loginOverlay");
@@ -188,109 +174,12 @@ $("#exportCsvBtn")?.addEventListener("click", async () => {
 });
 
 // -------------------------------------------------------------- Dashboard page
-function visibleItems() {
-  return latestItems.filter(item => {
-    const level = safe(item.severity, "Low");
-    const matchesLevel = currentFilter === "All" || level.toLowerCase() === currentFilter.toLowerCase();
-    const haystack = [item.verdict, item.severity, item.type, item.source, item.target, item.port, item.protocol, item.model].join(" ").toLowerCase();
-    return matchesLevel && haystack.includes(searchTerm);
-  });
-}
-
 function renderStats(payload) {
   const attacks = latestItems.filter(isAttack);
   const uniqueIps = new Set(latestItems.flatMap(item => [item.source, item.target]).filter(Boolean));
-  $("#activeAlertsValue").textContent = attacks.length;
   $("#attacksValue").textContent = attacks.length;
   $("#detectionsValue").textContent = Number(payload.db_total ?? latestItems.length).toLocaleString();
   $("#systemsValue").textContent = uniqueIps.size;
-  $("#activeAlertsTrend").textContent = "LIVE";
-  const normalShare = latestItems.length ? Math.round(((latestItems.length - attacks.length) / latestItems.length) * 100) : 0;
-  const postureNormalPct = $("#postureNormalPct");
-  if (postureNormalPct) postureNormalPct.textContent = `${normalShare}%`;
-  const postureSystems = $("#postureSystems");
-  if (postureSystems) postureSystems.textContent = uniqueIps.size;
-}
-
-function renderThreatTable() {
-  const tbody = $("#threatTable");
-  const attacks = latestItems.filter(isAttack);
-  if (!attacks.length) {
-    tbody.innerHTML = '<tr><td colspan="6" class="empty-state">No Attack verdicts in the latest 50 records. Normal traffic may still be recorded.</td></tr>';
-    return;
-  }
-  tbody.innerHTML = attacks.slice(0, 30).map(item => `
-    <tr data-id="${safe(item.id, "")}">
-      <td class="ip">${safe(item.source)}</td>
-      <td>${safe(item.protocol)} → ${safe(item.target)}</td>
-      <td>${safe(item.packets, "0")}</td>
-      <td>${Number(item.confidence || 0).toFixed(1)}%</td>
-      <td><span class="severity ${severityClass(item.severity)}">${safe(item.severity)}</span></td>
-      <td>${formatTime(item.timestamp)}</td>
-    </tr>`).join("");
-}
-
-function renderAlerts() {
-  const list = $("#alertList");
-  const items = visibleItems();
-  if (!items.length) {
-    list.innerHTML = `<div class="empty-state">${latestItems.length ? "No detections match this filter." : "No detections received yet. Generate network traffic or check TShark."}</div>`;
-    renderIncident(null);
-    return;
-  }
-  list.innerHTML = items.slice(0, 50).map(item => {
-    const selected = String(item.id) === String(selectedDetectionId);
-    const score = Math.round(Number(item.confidence || 0));
-    return `<button class="alert-item ${selected ? "selected" : ""}" data-id="${safe(item.id, "")}">
-      <span class="score ${isAttack(item) ? "yellow-bg" : "green-bg"}">${score}</span>
-      <span class="alert-copy"><b>${detectionTitle(item)}</b><small>${formatTime(item.timestamp)} · ${safe(item.protocol)} · Port ${safe(item.port)}</small></span>
-      <i class="alert-indicator ${isAttack(item) ? "" : "normal-indicator"}"></i>
-    </button>`;
-  }).join("");
-  $$(".alert-item", list).forEach(button => button.addEventListener("click", () => {
-    selectedDetectionId = button.dataset.id;
-    const item = latestItems.find(entry => String(entry.id) === String(selectedDetectionId));
-    renderAlerts();
-    renderIncident(item);
-  }));
-  if (selectedDetectionId === null || !items.some(item => String(item.id) === String(selectedDetectionId))) {
-    selectedDetectionId = items[0].id;
-    renderIncident(items[0]);
-  }
-}
-
-function renderIncident(item) {
-  if (!item) {
-    $("#incidentTitle").textContent = "No detection selected";
-    $("#incidentMeta").textContent = "Waiting for Flask API data";
-    $("#incidentDescription").textContent = "When the NIDS engine records a network flow, its details will appear here automatically.";
-    $("#incidentSeverity").textContent = "—";
-    $("#incidentSeverity").className = "tag medium-tag";
-    $("#actorIp").textContent = "—";
-    $("#incidentProtocol").textContent = "—";
-    $("#incidentTarget").textContent = "—";
-    $("#incidentPort").textContent = "—";
-    $("#totalScore").textContent = "—";
-    $("#incidentPackets").textContent = "0";
-    $("#incidentBytes").textContent = "0 B";
-    $("#incidentModel").textContent = "—";
-    $("#incidentDbId").textContent = "—";
-    return;
-  }
-  $("#incidentTitle").textContent = detectionTitle(item);
-  $("#incidentMeta").textContent = `${formatTime(item.timestamp)} · Detection ID ${safe(item.id)}`;
-  $("#incidentDescription").textContent = `${safe(item.verdict)} verdict from ${safe(item.source)} to ${safe(item.target)} using ${safe(item.protocol)} on destination port ${safe(item.port)}. Model: ${safe(item.model)}.`;
-  $("#incidentSeverity").textContent = safe(item.severity);
-  $("#incidentSeverity").className = `tag ${severityClass(item.severity)}-tag`;
-  $("#actorIp").textContent = safe(item.source);
-  $("#incidentProtocol").textContent = safe(item.protocol);
-  $("#incidentTarget").textContent = safe(item.target);
-  $("#incidentPort").textContent = safe(item.port);
-  $("#totalScore").textContent = `${safe(item.confidence, "0")}%`;
-  $("#incidentPackets").textContent = safe(item.packets, "0");
-  $("#incidentBytes").textContent = formatBytes(item.bytes);
-  $("#incidentModel").textContent = safe(item.model);
-  $("#incidentDbId").textContent = `#${safe(item.id)}`;
 }
 
 // --- Real, interactive 2D map (Leaflet + dark-recolored OpenStreetMap tiles) ---
@@ -339,7 +228,15 @@ function initMap() {
   // Overlapping pins bundle into a count bubble until the user zooms in
   // (colors overridden in style.css to the navy/sky/indigo palette).
   markerLayer = (typeof L.markerClusterGroup === "function")
-    ? L.markerClusterGroup({ maxClusterRadius: 45, disableClusteringAtZoom: 9, spiderfyOnMaxZoom: true })
+    ? L.markerClusterGroup({
+        maxClusterRadius: 45, disableClusteringAtZoom: 9, spiderfyOnMaxZoom: true,
+        // a group that contains any attacker is drawn red as well
+        iconCreateFunction: cluster => L.divIcon({
+          html: `<div><span>${cluster.getChildCount()}</span></div>`,
+          className: `marker-cluster ${cluster.getAllChildMarkers().some(m => m.options.isAttacker) ? "cluster-attack" : "marker-cluster-small"}`,
+          iconSize: L.point(40, 40),
+        }),
+      })
     : L.layerGroup();
   markerLayer.addTo(leafletMap);
   const fitBtn = $("#mapFitAll");
@@ -461,7 +358,7 @@ function fireFlowLine(entry, kind) {
   if (!homeLatLng || !leafletMap) return;
   const isAttack = kind === "attack";
   const line = L.polyline(arcLatLngs([entry.lat, entry.lon], homeLatLng), {
-    color: isAttack ? "#ff3b3b" : "#38e0ff",
+    color: isAttack ? "#ff2d2d" : "#38e0ff",
     weight: isAttack ? 2 : 2.2,
     opacity: isAttack ? 0.85 : 0.85,
     className: isAttack ? "attack-line" : "normal-line",
@@ -482,6 +379,7 @@ function goToHuntForIp(ip) {
   showPage("Hunt");
   const q = $("#huntQuery");
   if (q) q.value = ip;
+  huntPage = 1;
   huntVerdict = "All";
   $$("[data-hunt-verdict]").forEach(b => b.classList.toggle("active", b.dataset.huntVerdict === "All"));
   loadHunt();
@@ -569,7 +467,7 @@ function drawGeoPins() {
     const size = isAttacker ? Math.min(28, 12 + Math.sqrt(alertCount) * 2.5) : 13;
     // Monitored pins use a brighter cyan than the site's usual sky accent —
     // the plain sky blue read as too faint on top of the tinted map tiles.
-    const color = isAttacker ? "#ff3b3b" : "#38e0ff";
+    const color = isAttacker ? "#ff2d2d" : "#38e0ff";
     const pulseClass = isRecent ? (isAttacker ? "pulse-attacker" : "pulse-monitored") : "";
     const popup = `<b>${isAttacker ? "Attacker" : "Monitored host"}</b><br>${ip}<br>${place}` +
       (alertCount ? `<br>${alertCount} attack verdict${alertCount === 1 ? "" : "s"} in recent feed` : "") +
@@ -609,9 +507,11 @@ function drawGeoPins() {
           setTimeout(() => goToHuntForIp(ip), 0);
         });
       });
+      marker.options.isAttacker = isAttacker;
       markersByIp.set(ip, marker);
     } else {
       marker.setIcon(makePinIcon(color, size, pulseClass));
+      marker.options.isAttacker = isAttacker;
     }
     marker.bindPopup(popup);
     marker.bindTooltip(`${isAttacker ? "Attacker" : "Monitored"} · ${ip} · ${place}`, { className: "geo-tooltip", direction: "top" });
@@ -629,6 +529,7 @@ function drawGeoPins() {
     : "LIVE FEED · NO PUBLIC IPS SEEN YET";
 
   renderTopCountries(attackerIps);
+  if (markerLayer.refreshClusters) markerLayer.refreshClusters();
 }
 
 // Ranked list of countries attacker IPs geolocate to, weighted by how many
@@ -656,57 +557,134 @@ function renderTopCountries(attackerIps) {
 function renderDashboard(payload) {
   latestItems = Array.isArray(payload.items) ? payload.items : [];
   renderStats(payload);
-  renderThreatTable();
-  renderAlerts();
   renderGeoMap();
 }
 
 // ----------------------------------------------------------------- Hunt page
+const HUNT_PAGE_SIZE = 10; // rows per page; page 1 holds the newest
+let huntPage = 1;
+let huntItems = [];
+let huntOrder = "new"; // "new" = newest first, "old" = oldest first
+let huntPages = 1;
+let huntRequest = 0; // lets a slow, outdated response be ignored
+
 async function loadHunt() {
   const tbody = $("#huntTable");
   const q = $("#huntQuery").value.trim();
+  const request = ++huntRequest;
   try {
-    const params = new URLSearchParams({ limit: "200", verdict: huntVerdict });
-    if (q) params.set("q", q);
-    const payload = await getJSON(`${API_BASE}/api/history?${params}`);
-    $("#huntCount").textContent = `${payload.total.toLocaleString()} results`;
-    if (!payload.items.length) {
+    const history = async (limit, offset) => {
+      const params = new URLSearchParams({ limit: String(limit), offset: String(offset), verdict: huntVerdict });
+      if (q) params.set("q", q);
+      return getJSON(`${API_BASE}/api/history?${params}`);
+    };
+    let payload;
+    if (huntOrder === "new") {
+      payload = await history(HUNT_PAGE_SIZE, (huntPage - 1) * HUNT_PAGE_SIZE);
+    } else {
+      // The API returns newest first, so oldest-first pages are read from the end.
+      const { total } = await history(1, 0);
+      const end = total - (huntPage - 1) * HUNT_PAGE_SIZE;
+      payload = { total, items: [] };
+      if (end > 0) {
+        const start = Math.max(0, end - HUNT_PAGE_SIZE);
+        payload = await history(end - start, start);
+        payload.items.reverse();
+      }
+    }
+    if (request !== huntRequest) return;
+    const pages = Math.max(1, Math.ceil(payload.total / HUNT_PAGE_SIZE));
+    if (huntPage > pages) { huntPage = pages; return loadHunt(); }
+    huntPages = pages;
+    $("#huntJumpInput").max = pages;
+    huntItems = payload.items.slice(0, HUNT_PAGE_SIZE);
+    $("#huntCount").textContent = `${payload.total.toLocaleString()} results · page ${huntPage} of ${pages}`;
+    renderHuntPager(pages);
+    if (!huntItems.length) {
       tbody.innerHTML = '<tr><td colspan="9" class="empty-state">No matching flows.</td></tr>';
       return;
     }
-    tbody.innerHTML = payload.items.map(item => `
-      <tr><td>${formatTime(item.timestamp)}</td>
+    tbody.innerHTML = huntItems.map((item, index) => `
+      <tr class="clickable" tabindex="0" data-index="${index}"><td>${formatTime(item.timestamp)}</td>
       <td><span class="severity ${isAttack(item) ? "high" : "low"}">${safe(item.verdict)}</span></td>
       <td class="ip">${safe(item.source)}</td><td>${safe(item.target)}</td>
       <td>${safe(item.port)}</td><td>${safe(item.protocol)}</td>
       <td>${safe(item.packets, "0")}</td><td>${formatBytes(item.bytes)}</td>
       <td>${Number(item.confidence || 0).toFixed(1)}%</td></tr>`).join("");
   } catch (e) {
+    if (request !== huntRequest) return;
+    huntItems = [];
     tbody.innerHTML = '<tr><td colspan="9" class="empty-state">Cannot reach the Flask API.</td></tr>';
   }
 }
 
-// ------------------------------------------------------------ Detections page
-async function loadDetections() {
-  const tbody = $("#detTable");
-  try {
-    const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(detOffset), verdict: detVerdict });
-    const payload = await getJSON(`${API_BASE}/api/history?${params}`);
-    $("#detCount").textContent = `${payload.total.toLocaleString()} results · showing ${detOffset + 1}-${detOffset + payload.items.length}`;
-    if (!payload.items.length) {
-      tbody.innerHTML = '<tr><td colspan="12" class="empty-state">No stored detections yet.</td></tr>';
-      return;
-    }
-    tbody.innerHTML = payload.items.map(item => `
-      <tr><td>#${safe(item.id)}</td><td>${formatTime(item.timestamp)}</td>
-      <td><span class="severity ${isAttack(item) ? "high" : "low"}">${safe(item.verdict)}</span></td>
-      <td>${safe(item.severity)}</td><td class="ip">${safe(item.source)}</td><td>${safe(item.target)}</td>
-      <td>${safe(item.port)}</td><td>${safe(item.protocol)}</td>
-      <td>${safe(item.packets, "0")}</td><td>${formatBytes(item.bytes)}</td>
-      <td>${Number(item.confidence || 0).toFixed(1)}%</td><td>${safe(item.model)}</td></tr>`).join("");
-  } catch (e) {
-    tbody.innerHTML = '<tr><td colspan="12" class="empty-state">Cannot reach the Flask API.</td></tr>';
+// 1 … 4 5 6 … 20 : first, last and the neighbours of the current page
+function renderHuntPager(pages) {
+  const wanted = [...new Set([1, huntPage - 2, huntPage - 1, huntPage, huntPage + 1, huntPage + 2, pages])]
+    .filter(n => n >= 1 && n <= pages).sort((a, b) => a - b);
+  let previous = 0;
+  $("#huntPager").innerHTML = pages < 2 ? "" : wanted.map(n => {
+    const gap = n - previous > 1 ? "<span>…</span>" : "";
+    previous = n;
+    return `${gap}<button type="button" class="${n === huntPage ? "current" : ""}" data-page-number="${n}">${n}</button>`;
+  }).join("");
+}
+
+function showReasons(verdict, reasons) {
+  const box = $("#flowModalWhy");
+  box.replaceChildren();
+  box.classList.toggle("hidden", verdict !== "Attack");
+  if (verdict !== "Attack") return;
+  const title = document.createElement("h4");
+  title.textContent = "Why was this flagged as an attack?";
+  box.append(title);
+  if (!reasons || !reasons.length) {
+    const none = document.createElement("p");
+    none.textContent = "No explanation stored (recorded before this feature was added).";
+    box.append(none);
+    return;
   }
+  const list = document.createElement("ul");
+  reasons.forEach(reason => {
+    const li = document.createElement("li");
+    li.textContent = reason.text + (reason.impact ? ` (impact ${reason.impact} pts)` : "");
+    list.append(li);
+  });
+  const note = document.createElement("small");
+  note.textContent = "Impact = how much the attack probability drops if that behaviour is replaced with typical normal traffic.";
+  box.append(list, note);
+}
+
+function showModal(title, fields, verdict, reasons) {
+  $("#flowModalTitle").textContent = title;
+  $("#flowModalBody").replaceChildren(...fields.map(([label, value]) => {
+    const box = document.createElement("div");
+    const dt = document.createElement("dt");
+    const dd = document.createElement("dd");
+    dt.textContent = label;
+    dd.textContent = safe(value);
+    box.append(dt, dd);
+    return box;
+  }));
+  showReasons(verdict, reasons);
+  $("#flowModal").classList.remove("hidden");
+  $("#flowModalClose").focus();
+}
+
+function openFlowModal(item) {
+  let reasons = [];
+  try { reasons = JSON.parse(item.reasons || "[]"); } catch { /* keep empty */ }
+  const fields = [
+    ["ID", item.id], ["Time", formatTime(item.timestamp)], ["Verdict", item.verdict],
+    ["Severity", item.severity], ["Type", item.type], ["Source IP", item.source],
+    ["Target IP", item.target], ["Destination port", item.port], ["Protocol", item.protocol],
+    ["Packets", item.packets], ["Bytes", formatBytes(item.bytes)],
+    ["Confidence", `${Number(item.confidence || 0).toFixed(1)}%`], ["Model", item.model],
+  ];
+  showModal("Packet details", fields, item.verdict, reasons);
+}
+function closeFlowModal() {
+  $("#flowModal").classList.add("hidden");
 }
 
 // --------------------------------------------------------------- Threats page
@@ -880,10 +858,10 @@ async function loadIntegrations() {
     // claims "connected" unless an email has actually sent successfully.
     if (!s.email_alerts_enabled) {
       alertStatusEl.innerHTML = '<span class="status-muted">Not enabled</span>';
-      alertDetailEl.textContent = "Set ALERT_EMAIL_ENABLED = True in live_bridge_v5.py to turn this on.";
+      alertDetailEl.textContent = "Set ALERT_EMAIL_ENABLED = True in secrets_local.py to turn this on.";
     } else if (!s.email_alerts_configured) {
       alertStatusEl.innerHTML = '<span class="severity medium">Enabled, not configured</span>';
-      alertDetailEl.textContent = "Fill in SMTP_USER / SMTP_PASSWORD / ALERT_EMAIL_TO in live_bridge_v5.py to finish setup.";
+      alertDetailEl.textContent = "Fill in SMTP_USER / SMTP_PASSWORD / ALERT_EMAIL_TO in secrets_local.py to finish setup.";
     } else if (s.email_alerts_last_error) {
       alertStatusEl.innerHTML = '<span class="severity high">Error</span>';
       alertDetailEl.textContent = s.email_alerts_last_error;
@@ -906,22 +884,15 @@ async function loadIntegrations() {
 
 // ---------------------------------------------------------- page dispatch
 const PAGE_LOADERS = {
-  Hunt: loadHunt, Detections: loadDetections, Threats: loadThreats,
+  Hunt: loadHunt, Threats: loadThreats,
   Actions: loadActions, Sensors: loadSensors, Network: loadNetwork,
   Integrations: loadIntegrations,
 };
 function showPage(name) {
-  // "Alerts" has no separate page of its own - it is the Dashboard's alert
-  // list/incident panel, just switched to the "Alerts" sub-tab instead of
-  // "Security Posture".
-  const targetPage = name === "Alerts" ? "Dashboard" : name;
+  const targetPage = name;
   currentPage = targetPage;
+  if (targetPage !== "Replay") stopReplay();
   $$(".page").forEach(section => section.classList.toggle("hidden", section.id !== `page-${targetPage}`));
-  if (name === "Alerts") {
-    $$(".tab").forEach(tab => tab.classList.toggle("active", tab.dataset.tab === "alerts"));
-    $("#alertsView").classList.remove("hidden");
-    $("#postureView").classList.add("hidden");
-  }
   if (targetPage === "Dashboard") {
     fetchDetections();
     setTimeout(() => { if (leafletMap) leafletMap.invalidateSize(); }, 50);
@@ -930,6 +901,18 @@ function showPage(name) {
 }
 
 // ------------------------------------------------------------- main polling
+// The newest attack in the whole history, not only in the latest 50 flows
+let lastAttackSource = null;
+async function loadLastAttack() {
+  try {
+    const payload = await getJSON(`${API_BASE}/api/history?verdict=Attack&limit=1`);
+    const attack = payload.items[0];
+    lastAttackSource = attack ? attack.source : null;
+    $("#lastAttackIp").textContent = attack ? attack.source : "—";
+    $("#lastAttackTime").textContent = attack ? formatTime(attack.timestamp) : "No attacks recorded";
+  } catch { /* keep the last value; the API badge already shows the problem */ }
+}
+
 async function fetchDetections() {
   let payload;
   try {
@@ -938,10 +921,6 @@ async function fetchDetections() {
   } catch (error) {
     // The FETCH itself failed - this is a real "can't reach the backend" case.
     setApiStatus(false, error.message);
-    if (!latestItems.length) {
-      $("#alertList").innerHTML = '<div class="empty-state">Cannot connect to Flask. Start your NIDS backend on 127.0.0.1:5000, then refresh.</div>';
-      $("#threatTable").innerHTML = '<tr><td colspan="6" class="empty-state">API unavailable — no live data</td></tr>';
-    }
     console.error("Interceptor API error:", error);
     return;
   }
@@ -953,6 +932,7 @@ async function fetchDetections() {
   // connection, forcing a manual page refresh to "fix" something that was
   // never actually broken on the backend side.
   setApiStatus(true);
+  loadLastAttack();
   try {
     renderDashboard(payload);
   } catch (error) {
@@ -963,14 +943,12 @@ async function fetchDetections() {
 // Poll the currently visible page only, so background pages don't hammer
 // the API or the GeoIP lookups while the user isn't looking at them.
 async function pollCurrentPage() {
+  checkNewAttacks();
   if (currentPage === "Dashboard") {
     await fetchDetections();
-    try {
-      const t = await getJSON(`${API_BASE}/api/threats`);
-      const el = $("#postureOpenThreats");
-      if (el) el.textContent = t.items.length.toLocaleString();
-    } catch { /* posture tile just stays blank if this fails */ }
   } else if (PAGE_LOADERS[currentPage]) {
+    // keep the API CONNECTED / DISCONNECTED badge truthful on every page
+    getJSON(`${API_BASE}/api/sensor`).then(() => setApiStatus(true), () => setApiStatus(false));
     PAGE_LOADERS[currentPage]();
   }
 }
@@ -981,56 +959,198 @@ $$(".nav-item").forEach(button => button.addEventListener("click", () => {
   button.classList.add("active");
   showPage(button.dataset.page);
 }));
-$$(".tab").forEach(button => button.addEventListener("click", () => {
-  $$(".tab").forEach(tab => tab.classList.toggle("active", tab === button));
-  const isAlerts = button.dataset.tab === "alerts";
-  $("#alertsView").classList.toggle("hidden", !isAlerts);
-  $("#postureView").classList.toggle("hidden", isAlerts);
-}));
-$$(".filter").forEach(button => button.addEventListener("click", () => {
-  $$(".filter").forEach(filter => filter.classList.toggle("active", filter === button));
-  currentFilter = button.dataset.filter;
-  renderAlerts();
-}));
-$("#globalSearch").addEventListener("input", event => {
-  searchTerm = event.target.value.trim().toLowerCase();
-  renderAlerts();
-  $$("#threatTable tr").forEach(row => row.classList.toggle("hidden", !row.textContent.toLowerCase().includes(searchTerm)));
+// Top search box: press Enter to search the full history on the Hunt page
+$("#globalSearch").addEventListener("keydown", event => {
+  if (event.key === "Enter") goToHuntForIp(event.target.value.trim());
 });
-$("#adminToggle").addEventListener("click", event => {
-  const active = event.currentTarget.classList.toggle("enabled");
-  event.currentTarget.innerHTML = active ? "◉ &nbsp; ADMIN MODE ON" : "◉ &nbsp; ADMIN MODE";
-  toast(active ? "Admin display mode enabled" : "Admin display mode disabled");
+// User menu: click to see the account details and log out
+function setUserPanel(open) {
+  $("#userPanel").classList.toggle("hidden", !open);
+  $("#userMenuBtn").setAttribute("aria-expanded", String(open));
+}
+$("#userMenuBtn").addEventListener("click", () => setUserPanel($("#userPanel").classList.contains("hidden")));
+document.addEventListener("click", event => { if (!event.target.closest(".user-wrap")) setUserPanel(false); });
+document.addEventListener("keydown", event => { if (event.key === "Escape") setUserPanel(false); });
+$("#logoutBtn").addEventListener("click", () => setUserPanel(false));
+function openLastAttack() {
+  if (lastAttackSource) goToHuntForIp(lastAttackSource);
+}
+$("#lastAttackCard").addEventListener("click", openLastAttack);
+$("#lastAttackCard").addEventListener("keydown", event => { if (event.key === "Enter") openLastAttack(); });
+
+// ------------------------------------------------------------- attack alarm
+const ALARM_KEY = "ai_nids_alarm";
+let alarmOn = localStorage.getItem(ALARM_KEY) !== "off";
+let audio = null;
+let lastAlarmId = null;   // newest attack already seen; null = first check
+let lastAlarmAt = 0;
+let bannerTimer = null;
+
+function unlockAudio() { // browsers only allow sound after a click or key press
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === "suspended") audio.resume();
+  } catch { audio = null; }
+}
+document.addEventListener("pointerdown", unlockAudio);
+document.addEventListener("keydown", unlockAudio);
+
+function beep() {
+  if (!audio || audio.state !== "running") return;
+  [0, 0.25, 0.5].forEach(delay => {
+    const tone = audio.createOscillator();
+    const volume = audio.createGain();
+    tone.type = "square";
+    tone.frequency.value = 880;
+    volume.gain.value = 0.08;
+    tone.connect(volume).connect(audio.destination);
+    tone.start(audio.currentTime + delay);
+    tone.stop(audio.currentTime + delay + 0.15);
+  });
+}
+
+function raiseAlarm(message) {
+  if (!alarmOn || Date.now() - lastAlarmAt < 4000) return;
+  lastAlarmAt = Date.now();
+  const flash = $("#attackFlash");
+  flash.classList.remove("on");
+  void flash.offsetWidth; // restart the animation
+  flash.classList.add("on");
+  const banner = $("#attackBanner");
+  banner.textContent = `⚠ ${message}`;
+  banner.classList.remove("hidden");
+  clearTimeout(bannerTimer);
+  bannerTimer = setTimeout(() => banner.classList.add("hidden"), 5000);
+  beep();
+  if ("Notification" in window && Notification.permission === "granted") {
+    new Notification("AI NIDS", { body: message, icon: "logo.svg", tag: "nids-attack" });
+  }
+}
+
+async function checkNewAttacks() {
+  try {
+    const payload = await getJSON(`${API_BASE}/api/history?verdict=Attack&limit=1`);
+    const attack = payload.items[0];
+    const id = attack ? Number(attack.id) : 0;
+    if (lastAlarmId !== null && id > lastAlarmId) raiseAlarm(`Attack detected from ${attack.source} → ${attack.target}:${attack.port}`);
+    lastAlarmId = id;
+  } catch { /* the API badge already shows the problem */ }
+}
+
+function paintAlarmButton() {
+  const button = $("#alarmToggle");
+  button.textContent = alarmOn ? "🔔 Alarm on" : "🔕 Alarm off";
+  button.setAttribute("aria-pressed", String(alarmOn));
+}
+$("#alarmToggle").addEventListener("click", () => {
+  alarmOn = !alarmOn;
+  localStorage.setItem(ALARM_KEY, alarmOn ? "on" : "off");
+  paintAlarmButton();
+  if (alarmOn && "Notification" in window && Notification.permission === "default") Notification.requestPermission();
 });
-$("#refreshTable").addEventListener("click", async () => { await fetchDetections(); toast("Detection feed refreshed"); });
-$("#viewAll").addEventListener("click", () => {
-  currentFilter = "All";
-  $$(".filter").forEach(filter => filter.classList.toggle("active", filter.dataset.filter === "All"));
-  renderAlerts();
+paintAlarmButton();
+
+// -------------------------------------------------------------- demo replay
+let replayTimer = null;
+let replayRows = [];
+let replayCount = 0;
+let replayCorrect = 0;
+
+function stopReplay() {
+  clearTimeout(replayTimer);
+  replayTimer = null;
+  $("#replayToggle").textContent = "▶ Start";
+}
+
+function renderReplay() {
+  $("#replayStats").textContent = `${replayCount} records · ${replayCorrect} correct (${Math.round(replayCorrect / replayCount * 100)}%)`;
+  $("#replayTable").innerHTML = replayRows.map((r, index) => `
+    <tr class="clickable ${r.verdict === "Attack" ? "replay-attack" : ""}" tabindex="0" data-index="${index}"><td>${r.n}</td>
+    <td><span class="severity ${r.verdict === "Attack" ? "high" : "low"}">${r.verdict}</span></td>
+    <td>${r.actual}</td><td>${r.correct ? "✔ Correct" : "✘ Wrong"}</td>
+    <td>${r.protocol}</td><td>${r.service}</td><td>${r.flag}</td><td>${r.confidence}%</td></tr>`).join("");
+}
+
+async function replayStep() {
+  const myTimer = replayTimer;
+  try {
+    const record = await getJSON(`${API_BASE}/api/replay`);
+    if (replayTimer !== myTimer) return; // stopped while waiting
+    record.n = ++replayCount;
+    if (record.correct) replayCorrect++;
+    replayRows = [record, ...replayRows].slice(0, 10);
+    renderReplay();
+    if (record.verdict === "Attack") raiseAlarm(`DEMO: attack detected (${record.service}, ${record.protocol})`);
+  } catch {
+    stopReplay();
+    toast("Replay failed — restart live_bridge_v5.py so it loads the new version.");
+    return;
+  }
+  replayTimer = setTimeout(replayStep, 2000);
+}
+
+$("#replayToggle").addEventListener("click", () => {
+  if (replayTimer) { stopReplay(); return; }
+  $("#replayToggle").textContent = "⏸ Stop";
+  replayTimer = setTimeout(replayStep, 0);
 });
-$("#viewIncident").addEventListener("click", () => toast("Selected detection details are displayed above"));
+function openReplayRow(event) {
+  const row = event.target.closest("tr[data-index]");
+  if (!row) return;
+  const r = replayRows[Number(row.dataset.index)];
+  showModal("Demo record (KDDTest+)", [
+    ["Model verdict", r.verdict], ["Actual label", r.actual], ["Confidence", `${r.confidence}%`],
+    ["Protocol", r.protocol], ["Service", r.service], ["Flag", r.flag],
+    ["Bytes sent", r.src_bytes], ["Bytes received", r.dst_bytes],
+  ], r.verdict, r.reasons);
+}
+$("#replayTable").addEventListener("click", openReplayRow);
+$("#replayTable").addEventListener("keydown", event => { if (event.key === "Enter") openReplayRow(event); });
 
 // Hunt page wiring
 let huntDebounce = null;
 $("#huntQuery").addEventListener("input", () => {
   clearTimeout(huntDebounce);
-  huntDebounce = setTimeout(loadHunt, 350);
+  huntDebounce = setTimeout(() => { huntPage = 1; loadHunt(); }, 350);
 });
 $$("[data-hunt-verdict]").forEach(btn => btn.addEventListener("click", () => {
   $$("[data-hunt-verdict]").forEach(b => b.classList.toggle("active", b === btn));
   huntVerdict = btn.dataset.huntVerdict;
+  huntPage = 1;
   loadHunt();
 }));
 
-// Detections page wiring
-$$("[data-det-verdict]").forEach(btn => btn.addEventListener("click", () => {
-  $$("[data-det-verdict]").forEach(b => b.classList.toggle("active", b === btn));
-  detVerdict = btn.dataset.detVerdict;
-  detOffset = 0;
-  loadDetections();
+$("#huntPager").addEventListener("click", event => {
+  const button = event.target.closest("[data-page-number]");
+  if (!button) return;
+  huntPage = Number(button.dataset.pageNumber);
+  loadHunt();
+});
+$$("[data-hunt-order]").forEach(btn => btn.addEventListener("click", () => {
+  $$("[data-hunt-order]").forEach(b => b.classList.toggle("active", b === btn));
+  huntOrder = btn.dataset.huntOrder;
+  huntPage = 1;
+  loadHunt();
 }));
-$("#detOlder").addEventListener("click", () => { detOffset += PAGE_SIZE; loadDetections(); });
-$("#detNewer").addEventListener("click", () => { detOffset = Math.max(0, detOffset - PAGE_SIZE); loadDetections(); });
+$("#huntJump").addEventListener("submit", event => {
+  event.preventDefault();
+  const wanted = Math.trunc(Number($("#huntJumpInput").value));
+  if (!wanted) return;
+  huntPage = Math.min(Math.max(wanted, 1), huntPages);
+  $("#huntJumpInput").value = "";
+  loadHunt();
+});
+$("#huntTable").addEventListener("click", event => {
+  const row = event.target.closest("tr[data-index]");
+  if (row) openFlowModal(huntItems[Number(row.dataset.index)]);
+});
+$("#huntTable").addEventListener("keydown", event => {
+  const row = event.target.closest("tr[data-index]");
+  if (row && event.key === "Enter") openFlowModal(huntItems[Number(row.dataset.index)]);
+});
+$("#flowModalClose").addEventListener("click", closeFlowModal);
+$("#flowModal").addEventListener("click", event => { if (event.target.id === "flowModal") closeFlowModal(); });
+document.addEventListener("keydown", event => { if (event.key === "Escape") closeFlowModal(); });
 
 // Collapsible sidebar: click the arrow to shrink it to icons-only (more room
 // for the map/tables) or bring the labels back. Remembered across reloads.

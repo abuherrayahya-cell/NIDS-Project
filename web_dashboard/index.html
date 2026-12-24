@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AI NIDS | Cyber Threat Intelligence</title>
+  <link rel="icon" type="image/svg+xml" href="logo.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -21,7 +22,7 @@
        token has actually been verified against the API. -->
   <div class="login-overlay" id="loginOverlay">
     <form class="login-card" id="loginForm">
-      <div class="login-brand"><span class="brand-mark">⬟</span><span class="brand-text"><strong>AI NIDS</strong><small>by Cyber Net</small></span></div>
+      <div class="login-brand"><img class="brand-logo" src="logo.svg" alt="" /><span class="brand-text"><strong>AI NIDS</strong><small>by Cyber Net</small></span></div>
       <h2>Sign in</h2>
       <label>Username<input type="text" id="loginUsername" autocomplete="username" required /></label>
       <label>Password<input type="password" id="loginPassword" autocomplete="current-password" required /></label>
@@ -32,21 +33,19 @@
   <div class="app-shell">
     <aside class="sidebar">
       <a class="brand" href="#" aria-label="AI NIDS home">
-        <span class="brand-mark">⬟</span>
+        <img class="brand-logo" src="logo.svg" alt="" />
         <span class="brand-text"><strong>AI NIDS</strong><small>by Cyber Net</small></span>
       </a>
       <button class="collapse-btn" aria-label="Collapse sidebar">‹</button>
       <nav class="main-nav" aria-label="Main navigation">
         <button class="nav-item active" data-page="Dashboard"><span>▦</span><span class="nav-label">Dashboard</span></button>
         <button class="nav-item" data-page="Hunt"><span>⌕</span><span class="nav-label">Hunt</span></button>
-        <button class="nav-item" data-page="Alerts"><span>♟</span><span class="nav-label">Alerts</span></button>
+        <button class="nav-item" data-page="Replay"><span>▶</span><span class="nav-label">Replay</span></button>
         <button class="nav-item" data-page="Actions"><span>▣</span><span class="nav-label">Actions</span></button>
-        <button class="nav-item" data-page="Detections"><span>◈</span><span class="nav-label">Detections</span></button>
         <button class="nav-item" data-page="Threats"><span>⬡</span><span class="nav-label">Threats</span></button>
         <button class="nav-item" data-page="Sensors"><span>◉</span><span class="nav-label">Sensors</span></button>
         <button class="nav-item" data-page="Network"><span>⌁</span><span class="nav-label">Network</span></button>
         <button class="nav-item" data-page="Integrations"><span>▣</span><span class="nav-label">Integrations</span></button>
-        <button class="nav-item" data-page="Users"><span>♟</span><span class="nav-label">Users</span></button>
       </nav>
       <div class="sidebar-footer"><span class="status-dot"></span>All systems operational<br><small>Version 2.8.4 · Secure connection</small></div>
     </aside>
@@ -56,17 +55,27 @@
         <div class="search-wrap"><span>⌕</span><input id="globalSearch" type="search" placeholder="Search alerts, IPs, threats..." /></div>
         <div class="top-actions">
           <span class="api-status" id="apiStatus"><i></i> API CONNECTING</span>
-          <button class="export-link" id="exportCsvBtn" type="button">⇩ Export CSV</button>
-          <button class="admin-pill" id="adminToggle">◉ &nbsp; ADMIN MODE</button>
-          <button class="user-menu"><span class="avatar">A</span><span><b>Admin User</b><small>admin@interceptor.io</small></span><span>⌄</span></button>
+          <button class="alarm-btn" id="alarmToggle" type="button" aria-pressed="true">🔔 Alarm on</button>
+          <div class="user-wrap">
+            <button class="user-menu" id="userMenuBtn" type="button" aria-haspopup="true" aria-expanded="false"><span class="avatar">A</span><span><b>Admin User</b><small>admin@interceptor.io</small></span><span>⌄</span></button>
+            <div class="user-panel hidden" id="userPanel">
+              <dl>
+                <div><dt>Username</dt><dd id="usersUsername">admin</dd></div>
+                <div><dt>Email</dt><dd>admin@interceptor.io</dd></div>
+                <div><dt>Role</dt><dd>Owner</dd></div>
+                <div><dt>Status</dt><dd>Logged in</dd></div>
+              </dl>
+              <button class="logout-btn" id="logoutBtn" type="button">Log out</button>
+            </div>
+          </div>
         </div>
       </header>
 
       <section class="page" id="page-Dashboard">
         <section class="stats-grid">
-          <article class="stat-card">
-            <div class="stat-label"><span class="stat-icon orange">♟</span>Active Alerts</div>
-            <div class="stat-bottom"><strong id="activeAlertsValue">0</strong><span class="trend down" id="activeAlertsTrend">LIVE</span><div class="sparkline"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div>
+          <article class="stat-card clickable" id="lastAttackCard" role="button" tabindex="0" title="Show this attacker on the Hunt page">
+            <div class="stat-label"><span class="stat-icon orange">♟</span>Last Attack</div>
+            <div class="stat-bottom"><strong id="lastAttackIp">—</strong><small id="lastAttackTime">No attacks recorded</small></div>
           </article>
           <article class="stat-card">
             <div class="stat-label"><span class="stat-icon pink">◉</span>Threats Detected</div>
@@ -102,70 +111,22 @@
               <div class="map-countries" id="topCountries"></div>
             </div>
           </article>
-
-          <article class="panel table-panel">
-            <div class="panel-heading"><b>Threat Sources</b><button class="text-button" id="refreshTable">↻ Refresh</button></div>
-            <div class="table-scroll">
-              <table>
-                <thead><tr><th>Threat Actor IP</th><th>AS / Location</th><th>Alerts</th><th>Score</th><th>Severity</th><th>Last Active</th></tr></thead>
-                <tbody id="threatTable"><tr><td colspan="6" class="empty-state">Waiting for Flask API data…</td></tr></tbody>
-              </table>
-            </div>
-          </article>
-        </section>
-
-        <div class="section-tabs">
-          <button class="tab active" data-tab="alerts">Alerts</button>
-          <button class="tab" data-tab="posture">Security Posture</button>
-        </div>
-
-        <section class="details-layout" id="alertsView">
-          <article class="panel alert-list-panel">
-            <div class="alert-list-head"><b>Alerts</b><div class="filters"><button class="filter active" data-filter="All">All</button><button class="filter" data-filter="Critical">Critical</button><button class="filter" data-filter="High">High</button><button class="filter" data-filter="Medium">Medium</button><button class="filter" data-filter="Low">Low</button></div><button class="text-button" id="viewAll">View All</button></div>
-            <div class="alert-list" id="alertList"><div class="empty-state">Waiting for live detections…</div></div>
-          </article>
-
-          <article class="panel incident-panel">
-            <div class="incident-title-row"><div><h1 id="incidentTitle">No detection selected</h1><p id="incidentMeta">Waiting for Flask API data</p></div><button class="view-button" id="viewIncident">◉ View</button></div>
-            <p class="incident-description" id="incidentDescription">When the NIDS engine records a network flow, its details will appear here automatically.</p>
-            <div class="tag-row"><span class="tag medium-tag" id="incidentSeverity">—</span><span class="tag escalated-tag" id="incidentOccurTag">1st time seen</span><span class="tag boost-tag">⌁ &nbsp; Live</span></div>
-            <div class="incident-info">
-              <div class="info-grid">
-                <div><label>Threat Actor IP</label><strong id="actorIp">—</strong></div>
-                <div><label>Protocol</label><strong id="incidentProtocol">—</strong></div>
-                <div><label>Target IP</label><strong id="incidentTarget">—</strong></div>
-                <div><label>Destination Port</label><strong id="incidentPort">—</strong></div>
-                <div><label>Confidence</label><strong id="totalScore">—</strong></div>
-              </div>
-              <div class="threat-widget">
-                <b>Flow Detail</b>
-                <div class="detection-count"><span>Packets<br><b id="incidentPackets">0</b></span><strong id="incidentBytes">0 B</strong></div>
-                <div class="detection-count"><span>Model<br><b id="incidentModel">—</b></span><strong id="incidentDbId">—</strong></div>
-              </div>
-            </div>
-            <div class="anomalies"><h3>How this verdict was reached</h3><p id="incidentExplain">The NIDS model classifies each flow using NSL-KDD-style features (connection count, error rate, flag, service) computed in real time from captured packets.</p></div>
-          </article>
-        </section>
-
-        <section class="panel posture-panel hidden" id="postureView">
-          <div class="panel-heading"><b>Security Posture</b><span class="panel-subtitle">LIVE, COMPUTED FROM STORED DETECTIONS</span></div>
-          <div class="posture-grid" id="postureGrid">
-            <div><span class="posture-number" id="postureNormalPct">—</span><b>Normal-traffic share</b><small>Of all recorded flows</small></div>
-            <div><span class="posture-number" id="postureSystems">—</span><b>Systems observed</b><small>Unique IPs in recent feed</small></div>
-            <div><span class="posture-number" id="postureOpenThreats">—</span><b>Distinct attacker IPs</b><small>In full detection history</small></div>
-          </div>
         </section>
       </section>
 
       <section class="page hidden" id="page-Hunt">
         <article class="panel table-panel">
-          <div class="panel-heading"><b>Hunt — search full detection history</b><span class="panel-subtitle" id="huntCount">0 results</span></div>
+          <div class="panel-heading"><b>Hunt — search full detection history</b><div class="hunt-head-actions"><span class="panel-subtitle" id="huntCount">0 results</span><button class="export-btn" id="exportCsvBtn" type="button">⇩ Export CSV</button></div></div>
           <div class="alert-list-head" style="padding:0 0 12px">
-            <input id="huntQuery" type="search" placeholder="Search IP, port or protocol…" style="flex:1;background:#03090e;border:1px solid #123044;border-radius:8px;color:#cfe8f5;padding:10px 12px;font:inherit" />
+            <input id="huntQuery" type="search" placeholder="Search IP, port or protocol…" />
             <div class="filters">
               <button class="filter active" data-hunt-verdict="All">All</button>
               <button class="filter" data-hunt-verdict="Attack">Attack</button>
               <button class="filter" data-hunt-verdict="Normal">Normal</button>
+            </div>
+            <div class="order-filters">
+              <button type="button" class="filter active" data-hunt-order="new">Newest</button>
+              <button type="button" class="filter" data-hunt-order="old">Oldest</button>
             </div>
           </div>
           <div class="table-scroll">
@@ -174,38 +135,39 @@
               <tbody id="huntTable"><tr><td colspan="9" class="empty-state">Loading…</td></tr></tbody>
             </table>
           </div>
+          <nav class="pager" id="huntPager" aria-label="Hunt pages"></nav>
+          <form class="page-jump" id="huntJump" novalidate>
+            <label for="huntJumpInput">Go to page</label>
+            <input id="huntJumpInput" type="number" min="1" step="1" required />
+            <button type="submit">Go</button>
+          </form>
+        </article>
+      </section>
+
+      <section class="page hidden" id="page-Replay">
+        <article class="panel table-panel">
+          <div class="panel-heading"><b>Demo Replay — KDDTest+ records through the model</b><span class="panel-subtitle">DEMO DATA · NOT LIVE TRAFFIC</span></div>
+          <div class="replay-bar">
+            <button type="button" id="replayToggle">▶ Start</button>
+            <span id="replayStats">Not started</span>
+          </div>
+          <div class="table-scroll">
+            <table>
+              <thead><tr><th>#</th><th>Model verdict</th><th>Actual label</th><th>Result</th><th>Protocol</th><th>Service</th><th>Flag</th><th>Confidence</th></tr></thead>
+              <tbody id="replayTable"><tr><td colspan="8" class="empty-state">Press Start to replay records. Click a row for details.</td></tr></tbody>
+            </table>
+          </div>
         </article>
       </section>
 
       <section class="page hidden" id="page-Actions">
         <article class="panel">
           <div class="panel-heading"><b>Actions</b><span class="panel-subtitle" id="actionsSubtitle">WINDOWS FIREWALL — REAL BLOCKING</span></div>
-          <p class="incident-description" style="padding:16px" id="actionsDescription">"Block" below adds two real Windows Firewall rules (inbound + outbound) for that IP via <code>netsh advfirewall</code> — it actually drops that IP's traffic on this machine. live_bridge_v5.py must run in an elevated ("Run as Administrator") terminal, or blocking will fail with an honest error here.</p>
+          <p class="incident-description" style="padding:16px" id="actionsDescription">Block or unblock attacker IPs in Windows Firewall (run the server as Administrator).</p>
           <div class="table-scroll">
             <table>
               <thead><tr><th>Attacker IP</th><th>Alerts</th><th>Last Active</th><th>Status</th><th>Action</th></tr></thead>
               <tbody id="actionsTable"><tr><td colspan="5" class="empty-state">Loading…</td></tr></tbody>
-            </table>
-          </div>
-        </article>
-      </section>
-
-      <section class="page hidden" id="page-Detections">
-        <article class="panel table-panel">
-          <div class="panel-heading"><b>Detections — full stored history</b><span class="panel-subtitle" id="detCount">0 results</span></div>
-          <div class="alert-list-head" style="padding:0 0 12px">
-            <div class="filters">
-              <button class="filter active" data-det-verdict="All">All</button>
-              <button class="filter" data-det-verdict="Attack">Attack</button>
-              <button class="filter" data-det-verdict="Normal">Normal</button>
-            </div>
-            <button class="text-button" id="detOlder">◂ Older</button>
-            <button class="text-button" id="detNewer">Newer ▸</button>
-          </div>
-          <div class="table-scroll">
-            <table>
-              <thead><tr><th>ID</th><th>Time</th><th>Verdict</th><th>Severity</th><th>Source</th><th>Target</th><th>Port</th><th>Protocol</th><th>Packets</th><th>Bytes</th><th>Confidence</th><th>Model</th></tr></thead>
-              <tbody id="detTable"><tr><td colspan="12" class="empty-state">Loading…</td></tr></tbody>
             </table>
           </div>
         </article>
@@ -269,27 +231,23 @@
                 <tr><td>AI model (scikit-learn)</td><td id="intModelStatus">—</td><td>Loaded once at startup; see Sensors for the model name.</td></tr>
                 <tr><td>Firewall blocking (Windows Firewall)</td><td id="intFirewallStatus">—</td><td id="intFirewallDetail">—</td></tr>
                 <tr><td>Email alert on Attack verdict</td><td id="intAlertStatus">—</td><td id="intAlertDetail">—</td></tr>
-                <tr><td>GeoIP lookup (dashboard map)</td><td><span class="severity medium">Client-side, best-effort</span></td><td>Public IPs are geolocated in your browser via ipapi.co; private IPs cannot be geolocated.</td></tr>
+                <tr><td>GeoIP lookup (dashboard map)</td><td><span class="severity low">Client-side, best-effort</span></td><td>Public IPs are geolocated in your browser via ipapi.co; private IPs cannot be geolocated.</td></tr>
               </tbody>
-            </table>
-          </div>
-        </article>
-      </section>
-
-      <section class="page hidden" id="page-Users">
-        <article class="panel table-panel">
-          <div class="panel-heading"><b>Users</b><span class="panel-subtitle">SINGLE FIXED ADMIN ACCOUNT — NO USER DATABASE</span></div>
-          <p class="incident-description" style="padding:16px">This project has one shared admin login — a username/password pair checked against fixed values in live_bridge_v5.py — not a full multi-user system with a database.</p>
-          <div class="table-scroll">
-            <table>
-              <thead><tr><th>Username</th><th>Role</th><th>Status</th><th>Action</th></tr></thead>
-              <tbody><tr><td id="usersUsername">admin</td><td>Owner</td><td><span class="severity low">Logged in</span></td><td><button class="text-button" id="logoutBtn" type="button">Log out</button></td></tr></tbody>
             </table>
           </div>
         </article>
       </section>
     </main>
   </div>
+  <div class="modal-overlay hidden" id="flowModal">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="flowModalTitle">
+      <div class="modal-head"><b id="flowModalTitle">Packet details</b><button type="button" class="modal-close" id="flowModalClose" aria-label="Close">✕</button></div>
+      <dl class="modal-grid" id="flowModalBody"></dl>
+      <div class="modal-why hidden" id="flowModalWhy"></div>
+    </div>
+  </div>
+  <div class="attack-flash" id="attackFlash" aria-hidden="true"></div>
+  <div class="attack-banner hidden" id="attackBanner" role="alert"></div>
   <div class="toast" id="toast" role="status"></div>
   <script src="vendor/leaflet/leaflet.js"></script>
   <script src="vendor/leaflet.markercluster/leaflet.markercluster.js"></script>

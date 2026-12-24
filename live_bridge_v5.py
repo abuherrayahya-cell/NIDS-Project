@@ -28,6 +28,7 @@ import csv
 import datetime
 import io
 import ipaddress
+import json
 import secrets
 import shutil
 import smtplib
@@ -44,6 +45,8 @@ from pathlib import Path
 import joblib
 import pandas as pd
 from flask import Flask, Response, jsonify, request
+
+import nids_extras
 
 # ===================== SETTINGS (edit only if needed) =====================
 INTERFACE = "Wi-Fi"
@@ -85,17 +88,20 @@ DASHBOARD_PASSWORD = "admin"
 FIREWALL_RULE_PREFIX = "AI_NIDS_BLOCK_"
 
 # --- Email alert on every Attack-verdict detection ---------------------
-# Off by default. To enable: set ALERT_EMAIL_ENABLED = True and fill in the
-# SMTP_* / ALERT_EMAIL_* values below.
-# Gmail users: use an "App Password" (myaccount.google.com/apppasswords),
-# not your real Gmail password - Gmail rejects plain-password SMTP logins.
-ALERT_EMAIL_ENABLED = False
-SMTP_HOST = "smtp.gmail.com"
-SMTP_PORT = 587
-SMTP_USER = "your_email@gmail.com"
-SMTP_PASSWORD = "your_16_char_app_password"
+# Settings live in secrets_local.py (kept out of git). Without that file, email
+# alerts are simply off.
+# Gmail users: use an "App Password" (myaccount.google.com/apppasswords).
+try:
+    import secrets_local as _local
+except ImportError:
+    _local = None
+ALERT_EMAIL_ENABLED = getattr(_local, "ALERT_EMAIL_ENABLED", False)
+SMTP_HOST = getattr(_local, "SMTP_HOST", "smtp.gmail.com")
+SMTP_PORT = getattr(_local, "SMTP_PORT", 587)
+SMTP_USER = getattr(_local, "SMTP_USER", "")
+SMTP_PASSWORD = getattr(_local, "SMTP_PASSWORD", "")
 ALERT_EMAIL_FROM = SMTP_USER
-ALERT_EMAIL_TO = "your_email@gmail.com"
+ALERT_EMAIL_TO = getattr(_local, "ALERT_EMAIL_TO", "")
 ALERT_COOLDOWN_SECONDS = 300  # max one email per source IP per this many seconds,
                                # so a sustained scan/flood sends one email, not hundreds
 # ==========================================================================
@@ -119,7 +125,7 @@ TSHARK_FIELDS = [
     "frame.len", "tcp.flags", "tcp.flags.syn", "tcp.flags.ack", "tcp.flags.reset",
 ]
 DB_COLUMNS = ["id", "timestamp", "verdict", "severity", "type", "source", "target",
-              "port", "protocol", "packets", "bytes", "confidence", "model"]
+              "port", "protocol", "packets", "bytes", "confidence", "model", "reasons"]
 MODEL_NAMES = {
     "RandomForestClassifier": "Random Forest", "DecisionTreeClassifier": "Decision Tree",
     "KNeighborsClassifier": "KNN", "LinearSVC": "SVM (Linear)",
@@ -293,7 +299,10 @@ def init_db() -> None:
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             timestamp TEXT, verdict TEXT, severity TEXT, type TEXT,
             source TEXT, target TEXT, port TEXT, protocol TEXT,
-            packets INTEGER, bytes INTEGER, confidence REAL, model TEXT)""")
+            packets INTEGER, bytes INTEGER, confidence REAL, model TEXT, reasons TEXT)""")
+        # databases created by older versions don't have the "reasons" column
+        if "reasons" not in [c[1] for c in _db.execute("PRAGMA table_info(detections)")]:
+            _db.execute("ALTER TABLE detections ADD COLUMN reasons TEXT")
         _db.commit()
 
 
@@ -301,9 +310,9 @@ def db_insert(d: dict) -> int:
     with db_lock:
         cur = _db.execute(
             "INSERT INTO detections (timestamp, verdict, severity, type, source, target, "
-            "port, protocol, packets, bytes, confidence, model) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            "port, protocol, packets, bytes, confidence, model, reasons) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (d["timestamp"], d["verdict"], d["severity"], d["type"], d["source"], d["target"],
-             d["port"], d["protocol"], d["packets"], d["bytes"], d["confidence"], d["model"]))
+             d["port"], d["protocol"], d["packets"], d["bytes"], d["confidence"], d["model"], d["reasons"]))
         _db.commit()
         return cur.lastrowid
 
@@ -492,6 +501,8 @@ def process_flow(flow: Flow, active: int) -> dict:
         "timestamp": datetime.datetime.now(datetime.timezone.utc)
                      .isoformat(timespec="milliseconds").replace("+00:00", "Z"),
     }
+    det["reasons"] = (json.dumps(nids_extras.explain(MODEL, row.iloc[0].to_dict(), FEATURE_NAMES))
+                      if pred == 1 and has_proba else None)
     det["id"] = db_insert(det)
     out = {k: det[k] for k in DB_COLUMNS}
     out["bytes"] = f"{det['bytes']} B"
@@ -707,6 +718,17 @@ PRIVATE_172 = tuple(f"172.{i}." for i in range(16, 32))
 
 def is_private_ip(ip: str) -> bool:
     return ip.startswith(PRIVATE_PREFIXES) or ip.startswith(PRIVATE_172)
+
+
+@app.get("/api/replay")
+@require_login
+def api_replay():
+    """Presentation mode: a real KDDTest+ record through the loaded model.
+    Not stored in the database and no email is sent."""
+    try:
+        return jsonify(nids_extras.replay(MODEL, FEATURE_NAMES))
+    except FileNotFoundError:
+        return jsonify({"error": "KDDTrain+.txt / KDDTest+.txt not found next to the script"}), 500
 
 
 @app.get("/api/history")
