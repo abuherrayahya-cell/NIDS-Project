@@ -235,16 +235,19 @@ function initMap() {
   globeWorld = Globe()(container)
     .backgroundColor("rgba(0,0,0,0)")
     .globeImageUrl("vendor/globe.gl/earth-night.jpg") // fallback shown far-out and while real tiles are still loading
-    // Real street-level map: layers a live dark-styled map (Esri's "Dark Gray
-    // Canvas" — real streets/cities/governorate borders, but dark/black like
-    // the rest of the theme, not a bright day-map) onto the sphere's surface.
-    // three-globe auto-picks the zoom level from camera distance, so detail
-    // increases as you zoom in — exactly like the old 2D map, just wrapped on
-    // the globe. This needs a live internet connection at render time (the old
-    // flat map needed the same thing to fetch its tiles; this isn't new).
-    .globeTileEngineUrl((x, y, l) =>
-      `https://services.arcgisonline.com/arcgis/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/${l}/${y}/${x}`)
-    .globeTileEngineMaxLevel(16) // this basemap's detail tops out around here (street/neighborhood level)
+    // Real street-level map: layers the actual OpenStreetMap tiles (the same
+    // source the old flat map used) onto the sphere's surface, up to its real
+    // max detail level (19 — individual streets and building outlines, same
+    // as the old map). three-globe auto-picks the zoom level from camera
+    // distance, so detail increases as you zoom in. Tiles are this source's
+    // normal light/cream color at street level (same as the old flat map was)
+    // — a free, no-signup dark-styled tile set tops out around level 16 with
+    // no real added detail past that, which is why that trade was dropped in
+    // favor of matching the old map's full street/house-level detail. This
+    // needs a live internet connection at render time (the old flat map
+    // needed the same thing to fetch its tiles; this isn't new).
+    .globeTileEngineUrl((x, y, l) => `https://tile.openstreetmap.org/${l}/${x}/${y}.png`)
+    .globeTileEngineMaxLevel(19) // OpenStreetMap's real max — individual streets/buildings
     .showAtmosphere(true)
     .atmosphereColor("#3a6fd8")
     .atmosphereAltitude(0.18)
