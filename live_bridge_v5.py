@@ -11,6 +11,11 @@ New in v5 (on top of v4's windowed-feature detection engine):
                      uptime, model, DB size) for the Sensors page
   - capture_status dict is now tracked so the API can report truthfully
     whether tshark is actually running, instead of always claiming "LIVE"
+  - email alert on every Attack verdict (see ALERT_EMAIL_* settings below),
+    with a per-source-IP cooldown so a sustained scan/flood sends one email,
+    not hundreds. Status (enabled/configured/last error) is honestly reported
+    through /api/sensor for the Integrations page - same "no fake connected
+    status" rule as the rest of this file.
 
 Run from an Administrator terminal:   python live_bridge_v5.py
 Limitation: a handful of content-based NSL-KDD features (hot, num_failed_logins,
@@ -25,12 +30,14 @@ import io
 import ipaddress
 import secrets
 import shutil
+import smtplib
 import sqlite3
 import subprocess
 import sys
 import threading
 import time
 from collections import deque
+from email.message import EmailMessage
 from functools import wraps
 from pathlib import Path
 
@@ -76,6 +83,21 @@ DASHBOARD_PASSWORD = "admin"
 # /api/blocklist rather than silently doing nothing). Windows-only: netsh
 # does not exist on Linux/macOS, which is detected and reported too.
 FIREWALL_RULE_PREFIX = "AI_NIDS_BLOCK_"
+
+# --- Email alert on every Attack-verdict detection ---------------------
+# Off by default. To enable: set ALERT_EMAIL_ENABLED = True and fill in the
+# SMTP_* / ALERT_EMAIL_* values below.
+# Gmail users: use an "App Password" (myaccount.google.com/apppasswords),
+# not your real Gmail password - Gmail rejects plain-password SMTP logins.
+ALERT_EMAIL_ENABLED = False
+SMTP_HOST = "smtp.gmail.com"
+SMTP_PORT = 587
+SMTP_USER = "your_email@gmail.com"
+SMTP_PASSWORD = "your_16_char_app_password"
+ALERT_EMAIL_FROM = SMTP_USER
+ALERT_EMAIL_TO = "your_email@gmail.com"
+ALERT_COOLDOWN_SECONDS = 300  # max one email per source IP per this many seconds,
+                               # so a sustained scan/flood sends one email, not hundreds
 # ==========================================================================
 
 FEATURE_NAMES = [
@@ -199,6 +221,67 @@ def unblock_ip(ip: str) -> tuple:
         if ip in blocked_ips:
             blocked_ips[ip]["last_error"] = err_in or err_out
     return False, err_in or err_out or "Unknown netsh failure."
+
+
+# --------------------------------------------------------------- email alert
+def _email_configured() -> bool:
+    """True only once the placeholder values above have actually been
+    replaced - so /api/sensor can honestly report 'enabled but not
+    configured' instead of silently trying (and failing) to send."""
+    placeholders = {"your_email@gmail.com", "your_16_char_app_password", ""}
+    return (SMTP_HOST not in placeholders and SMTP_USER not in placeholders
+            and SMTP_PASSWORD not in placeholders and ALERT_EMAIL_TO not in placeholders)
+
+
+alert_status = {
+    "enabled": ALERT_EMAIL_ENABLED,
+    "configured": _email_configured(),
+    "last_error": None,
+    "last_sent_at": None,
+}
+alert_lock = threading.Lock()
+last_alert_by_ip: dict[str, float] = {}
+
+
+def send_attack_alert_email(det: dict) -> None:
+    """Runs in its own thread (called from process_flow) so a slow or hung
+    SMTP connection can never delay/block the live capture pipeline."""
+    if not ALERT_EMAIL_ENABLED or not alert_status["configured"]:
+        return
+    now = time.time()
+    with alert_lock:
+        last = last_alert_by_ip.get(det["source"], 0)
+        if now - last < ALERT_COOLDOWN_SECONDS:
+            return
+        last_alert_by_ip[det["source"]] = now
+    try:
+        msg = EmailMessage()
+        msg["Subject"] = f"[AI NIDS] Attack detected from {det['source']}"
+        msg["From"] = ALERT_EMAIL_FROM
+        msg["To"] = ALERT_EMAIL_TO
+        msg.set_content(
+            "AI NIDS detected an Attack-verdict flow.\n\n"
+            f"Source:        {det['source']}\n"
+            f"Target:        {det['target']}:{det['port']} ({det['protocol']})\n"
+            f"Confidence:    {det['confidence']}%\n"
+            f"Model:         {det['model']}\n"
+            f"Time (UTC):    {det['timestamp']}\n"
+            f"Packets/Bytes: {det['packets']} / {det['bytes']} B\n\n"
+            f"(No further email for this source IP for the next "
+            f"{ALERT_COOLDOWN_SECONDS // 60} minute(s), even if it keeps attacking.)"
+        )
+        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=10) as server:
+            server.starttls()
+            server.login(SMTP_USER, SMTP_PASSWORD)
+            server.send_message(msg)
+        with alert_lock:
+            alert_status["last_error"] = None
+            alert_status["last_sent_at"] = (
+                datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"))
+    except Exception as e:
+        with alert_lock:
+            alert_status["last_error"] = str(e)
+        print(f"[email-alert] failed to send: {e}", file=sys.stderr, flush=True)
 
 
 # ------------------------------------------------------------------ database
@@ -414,6 +497,10 @@ def process_flow(flow: Flow, active: int) -> dict:
     out["bytes"] = f"{det['bytes']} B"
     with recent_lock:
         recent.appendleft(out)
+    if det["verdict"] == "Attack":
+        # Backgrounded: a slow/hung SMTP server must never delay the sweeper
+        # thread that's classifying the *next* flow.
+        threading.Thread(target=send_attack_alert_email, args=(det,), daemon=True).start()
     tag = " (downgraded, low-confidence)" if downgraded else ""
     print(f"[{time.strftime('%H:%M:%S')}] {det['verdict'].upper()}{tag} conf={confidence} | "
           f"{flow.src}:{flow.src_port} -> {flow.dst}:{flow.dst_port} | {det['protocol']} "
@@ -728,6 +815,11 @@ def api_sensor():
         "flow_timeout_seconds": FLOW_TIMEOUT_SECONDS,
         "firewall_available": FIREWALL_AVAILABLE,
         "blocked_ip_count": len(blocked_ips),
+        "email_alerts_enabled": alert_status["enabled"],
+        "email_alerts_configured": alert_status["configured"],
+        "email_alerts_last_error": alert_status["last_error"],
+        "email_alerts_last_sent_at": alert_status["last_sent_at"],
+        "email_alerts_cooldown_seconds": ALERT_COOLDOWN_SECONDS,
     })
 
 
