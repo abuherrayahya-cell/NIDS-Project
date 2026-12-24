@@ -777,6 +777,40 @@ tbody tr:hover {
 .hidden {
     display:none!important;
 }
+/* Full-screen login gate — visible by default (no "hidden" class in the
+   markup) so the dashboard behind it never flashes before a token is
+   verified; script.js toggles "hidden" once logged in. */
+.login-overlay {
+  position: fixed; inset: 0; z-index: 1000;
+  display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(circle at 50% 30%, #0b1826, #03090e 70%);
+}
+.login-overlay.hidden { display: none; }
+.login-card {
+  width: min(360px, calc(100% - 48px));
+  background: #0a1520; border: 1px solid #1c3a4d; border-radius: 12px;
+  padding: 32px 28px; box-shadow: 0 20px 60px rgba(0,0,0,.5);
+  display: flex; flex-direction: column; gap: 14px;
+}
+.login-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+.login-brand .brand-mark { font-size: 22px; color: var(--sky); }
+.login-brand .brand-text strong { display: block; color: #e4edf4; font-size: 15px; }
+.login-brand .brand-text small { color: #7793a5; font-size: 11px; }
+.login-card h2 { color: #e4edf4; font-size: 17px; margin: 0 0 4px; }
+.login-card label { display: flex; flex-direction: column; gap: 6px; color: #9fb4c2; font-size: 12px; }
+.login-card input {
+  background: #03090e; border: 1px solid #123044; border-radius: 8px;
+  color: #cfe8f5; padding: 10px 12px; font: inherit;
+}
+.login-card input:focus { outline: none; border-color: var(--sky); }
+.login-error { color: #ff6b6b; font-size: 12px; min-height: 16px; }
+.login-card button[type="submit"] {
+  background: var(--indigo); color: #fff; border: none; border-radius: 8px;
+  padding: 11px; font: inherit; font-weight: 600; cursor: pointer;
+}
+.login-card button[type="submit"]:hover { background: var(--indigo-deep); }
+.login-card button[type="submit"]:disabled { opacity: .6; cursor: default; }
+
 .toast {
     position:fixed;
     bottom:22px;
@@ -997,7 +1031,7 @@ body{background:#000;color:#e4edf5}
 .api-status i{width:7px;height:7px;border-radius:50%;background:#e6c15b;display:inline-block}
 .api-status.online{color:#75e6a1;border-color:#22583b}.api-status.online i{background:#50e58d;box-shadow:0 0 8px #50e58d}
 .api-status.offline{color:#ff8585;border-color:#6b2c35}.api-status.offline i{background:#ff5b66}
-.export-link{color:#42c8ed;text-decoration:none;font-size:10px;white-space:nowrap}.export-link:hover{text-decoration:underline}
+.export-link{color:#42c8ed;text-decoration:none;font-size:10px;white-space:nowrap;background:none;border:none;font-family:inherit;cursor:pointer;padding:0}.export-link:hover{text-decoration:underline}
 .empty-state{padding:22px 14px;text-align:center;color:#7793a5;font-size:11px;line-height:1.6}
 .normal-indicator{background:#55d98a;box-shadow:0 0 0 3px #55d98a20}
 .severity.critical{color:#ff6372}.severity.high{color:#ff8b55}

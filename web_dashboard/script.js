@@ -7,6 +7,13 @@
 const API_BASE = "http://127.0.0.1:5000";
 const REFRESH_INTERVAL_MS = 3000;
 const PAGE_SIZE = 50;
+
+// --- Login (single fixed admin account, token held in memory on the
+// server only — restarting live_bridge_v5.py invalidates every token, which
+// just bounces the dashboard back to the login screen, handled below). ---
+const AUTH_TOKEN_KEY = "ai_nids_token";
+const AUTH_USERNAME_KEY = "ai_nids_username";
+let authToken = localStorage.getItem(AUTH_TOKEN_KEY) || null;
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
@@ -93,10 +100,91 @@ function detectionTitle(item) {
   return `${safe(item.verdict, "Unknown")}: ${safe(item.type, "Network Flow")}`;
 }
 async function getJSON(url) {
-  const response = await fetch(url, { cache: "no-store" });
+  const headers = authToken ? { Authorization: `Bearer ${authToken}` } : {};
+  const response = await fetch(url, { cache: "no-store", headers });
+  if (response.status === 401) {
+    showLoginOverlay("Session expired — please log in again.");
+    throw new Error("Unauthorized");
+  }
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return response.json();
 }
+
+// ------------------------------------------------------------------- login
+function showLoginOverlay(message) {
+  authToken = null;
+  localStorage.removeItem(AUTH_TOKEN_KEY);
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  const overlay = $("#loginOverlay");
+  if (!overlay) return;
+  overlay.classList.remove("hidden");
+  const err = $("#loginError");
+  if (err) err.textContent = message || "";
+  setTimeout(() => $("#loginUsername")?.focus(), 50);
+}
+function hideLoginOverlay() {
+  $("#loginOverlay")?.classList.add("hidden");
+  const u = $("#usersUsername");
+  if (u) u.textContent = localStorage.getItem(AUTH_USERNAME_KEY) || "admin";
+}
+function startApp() {
+  hideLoginOverlay();
+  pollCurrentPage();
+  pollTimer = setInterval(pollCurrentPage, REFRESH_INTERVAL_MS);
+}
+
+$("#loginForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const username = $("#loginUsername").value.trim();
+  const password = $("#loginPassword").value;
+  const btn = $("#loginSubmit");
+  const err = $("#loginError");
+  err.textContent = "";
+  btn.disabled = true;
+  try {
+    const res = await fetch(`${API_BASE}/api/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { err.textContent = data.error || "Login failed"; return; }
+    authToken = data.token;
+    localStorage.setItem(AUTH_TOKEN_KEY, authToken);
+    localStorage.setItem(AUTH_USERNAME_KEY, username);
+    startApp();
+  } catch {
+    err.textContent = "Cannot reach the API at 127.0.0.1:5000 — is live_bridge_v5.py running?";
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$("#logoutBtn")?.addEventListener("click", async () => {
+  try {
+    await fetch(`${API_BASE}/api/logout`, { method: "POST", headers: { Authorization: `Bearer ${authToken}` } });
+  } catch { /* logging out locally still works even if the API is unreachable */ }
+  showLoginOverlay("Logged out.");
+});
+
+$("#exportCsvBtn")?.addEventListener("click", async () => {
+  try {
+    const res = await fetch(`${API_BASE}/api/export`, { headers: { Authorization: `Bearer ${authToken}` } });
+    if (res.status === 401) { showLoginOverlay("Session expired — please log in again."); return; }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "nids_report.csv";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  } catch {
+    toast("Export failed — is the API running?");
+  }
+});
 
 // -------------------------------------------------------------- Dashboard page
 function visibleItems() {
@@ -918,7 +1006,13 @@ if (collapseBtn && sidebarEl) {
   setSidebarCollapsed(localStorage.getItem("interceptor_sidebar_collapsed") === "1");
 }
 
-// Start immediately and poll every few seconds.
-pollCurrentPage();
-pollTimer = setInterval(pollCurrentPage, REFRESH_INTERVAL_MS);
+// Require a verified login before starting the live poll loop. A token left
+// over from a previous session is tried once against a real endpoint first
+// (the API process may have restarted since, which invalidates every
+// token); getJSON()'s own 401 handling bounces back to the login screen if
+// it no longer works, and the login overlay is visible by default in the
+// markup, so there's nothing to do here when there's no stored token.
 window.addEventListener("beforeunload", () => clearInterval(pollTimer));
+if (authToken) {
+  getJSON(`${API_BASE}/api/sensor`).then(startApp).catch(() => { /* getJSON already showed the login screen */ });
+}

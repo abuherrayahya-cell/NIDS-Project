@@ -27,6 +27,7 @@ import atexit
 import csv
 import datetime
 import io
+import secrets
 import shutil
 import smtplib
 import sqlite3
@@ -36,6 +37,7 @@ import threading
 import time
 from collections import deque
 from email.message import EmailMessage
+from functools import wraps
 from pathlib import Path
 
 import joblib
@@ -79,6 +81,13 @@ ALERT_EMAIL_FROM = SMTP_USER
 ALERT_EMAIL_TO = "your_email@gmail.com"
 ALERT_COOLDOWN_SECONDS = 300  # max one email per source IP per this many seconds,
                                # so a sustained scan/flood sends one email, not hundreds
+
+# --- Dashboard login (single fixed admin account, no user database) ----
+# CHANGE DASHBOARD_PASSWORD before leaving this running anywhere reachable
+# beyond your own machine - this is a grad-project-level login (one shared
+# plaintext password checked in this file), not production-grade auth.
+DASHBOARD_USERNAME = "admin"
+DASHBOARD_PASSWORD = "change_me_now"
 # ==========================================================================
 
 FEATURE_NAMES = [
@@ -543,11 +552,56 @@ app = Flask(__name__)
 @app.after_request
 def add_cors(resp):
     resp.headers["Access-Control-Allow-Origin"] = "*"
+    resp.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization"
+    resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
     resp.headers["Cache-Control"] = "no-store"
     return resp
 
 
+# ------------------------------------------------------------------- login
+# Single fixed admin account (no user database) - a random bearer token is
+# issued on successful login and held in memory only, so every token is
+# invalidated whenever this process restarts (acceptable for a one-machine
+# grad-project dashboard; just log in again).
+valid_tokens: set[str] = set()
+tokens_lock = threading.Lock()
+
+
+def require_login(route):
+    @wraps(route)
+    def wrapped(*args, **kwargs):
+        auth = request.headers.get("Authorization", "")
+        token = auth[7:] if auth.startswith("Bearer ") else ""
+        with tokens_lock:
+            ok = bool(token) and token in valid_tokens
+        if not ok:
+            return jsonify({"error": "unauthorized"}), 401
+        return route(*args, **kwargs)
+    return wrapped
+
+
+@app.post("/api/login")
+def api_login():
+    body = request.get_json(silent=True) or {}
+    if body.get("username") == DASHBOARD_USERNAME and body.get("password") == DASHBOARD_PASSWORD:
+        token = secrets.token_hex(24)
+        with tokens_lock:
+            valid_tokens.add(token)
+        return jsonify({"token": token})
+    return jsonify({"error": "invalid username or password"}), 401
+
+
+@app.post("/api/logout")
+def api_logout():
+    auth = request.headers.get("Authorization", "")
+    token = auth[7:] if auth.startswith("Bearer ") else ""
+    with tokens_lock:
+        valid_tokens.discard(token)
+    return jsonify({"ok": True})
+
+
 @app.get("/api/detections")
+@require_login
 def api_detections():
     with recent_lock:
         items = list(recent)
@@ -555,6 +609,7 @@ def api_detections():
 
 
 @app.get("/api/export")
+@require_login
 def api_export():
     buf = io.StringIO()
     w = csv.writer(buf)
@@ -575,6 +630,7 @@ def is_private_ip(ip: str) -> bool:
 
 
 @app.get("/api/history")
+@require_login
 def api_history():
     """Full, filterable history from SQLite (not just the in-memory last 50).
     Query params: limit (<=2000, default 200), offset, verdict (Attack/Normal/All),
@@ -608,6 +664,7 @@ def api_history():
 
 
 @app.get("/api/threats")
+@require_login
 def api_threats():
     """Attacker IPs aggregated from the real detection history (for the
     Threats page) - every number here is computed from stored rows, nothing
@@ -635,6 +692,7 @@ def api_threats():
 
 
 @app.get("/api/network")
+@require_login
 def api_network():
     """Protocol / verdict / port breakdown for the Network page - straight
     aggregates over the stored detections, no placeholder numbers."""
@@ -656,6 +714,7 @@ def api_network():
 
 
 @app.get("/api/sensor")
+@require_login
 def api_sensor():
     """Real engine/system status for the Sensors and Integrations pages.
     Every field here reflects this process's actual state - nothing is
