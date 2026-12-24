@@ -1052,24 +1052,45 @@ body{background:#000;color:#e4edf5}
 ::-webkit-scrollbar-thumb { background: var(--navy); border-radius: 6px; }
 ::-webkit-scrollbar-thumb:hover { background: var(--indigo-deep); }
 
-/* ===== Bigger, real, interactive map (Leaflet + dark tiles) =====
-   The legend is moved out of the map area entirely (as a normal static bar
-   below it) instead of floating on top of the tiles, so it never fights
-   with Leaflet's own bottom-right attribution control for space/z-index. */
+/* ===== Bigger, real, interactive 3D globe (globe.gl / Three.js) =====
+   Replaces the old flat Leaflet map with an actual rotatable 3D Earth. The
+   legend stays a normal static bar below the globe rather than floating on
+   top of it. The old .geo-pin / .leaflet-* / .marker-cluster-* rules further
+   below are now unused dead weight (no DOM elements use those classes
+   anymore) — left in place rather than hunted down, since they no longer
+   match anything and cost nothing at runtime. */
 .overview-grid { grid-template-columns: 1fr; }
 .map-panel { min-height: unset; }
-.map-area { height: 596px; padding: 0; display: flex; flex-direction: column; }
-#leafletMap { width: 100%; flex: 1 1 auto; min-height: 0; background: #050a10; }
-/* OpenStreetMap's free standard tiles are light by default (no free dark
-   provider is key-free anymore). This recolors just the tile images to a
-   dark navy look matching the dashboard theme, while leaving the pins,
-   popups and zoom controls (separate Leaflet panes) at their real colors. */
-#leafletMap .leaflet-tile-pane {
-  filter: invert(1) hue-rotate(185deg) brightness(0.92) contrast(0.9) saturate(0.7);
+.map-area { height: 596px; padding: 0; display: flex; flex-direction: column; position: relative; }
+/* ---- 3D globe (globe.gl / Three.js) — replaces the old flat Leaflet map ---- */
+#threatGlobe { width: 100%; flex: 1 1 auto; min-height: 0; background: #050a10; cursor: grab; }
+#threatGlobe:active { cursor: grabbing; }
+#threatGlobe canvas { outline: none; }
+/* A point on a rotatable sphere can turn out of view, so details show in a
+   docked panel (top-left of the globe) instead of a Leaflet-style popup
+   glued to the pin. */
+.globe-info-panel {
+  position: absolute; top: 14px; left: 14px; z-index: 5;
+  width: min(300px, calc(100% - 28px));
+  background: #0a1520; color: #e4edf4;
+  border: 1px solid #1c3a4d; border-radius: 8px;
+  padding: 14px 16px; font-size: 12px; line-height: 1.6;
+  box-shadow: 0 10px 28px rgba(0,0,0,.5);
 }
-.leaflet-popup-content-wrapper, .leaflet-popup-tip { background: #0a1520; color: #e4edf4; }
-.leaflet-popup-content-wrapper { border: 1px solid #1c3a4d; }
-.leaflet-popup-content b { color: var(--sky); }
+.globe-info-panel.hidden { display: none; }
+.globe-info-panel b { color: var(--sky); }
+.globe-info-close {
+  position: absolute; top: 8px; right: 10px;
+  background: none; border: none; color: #7793a5; cursor: pointer; font-size: 12px;
+}
+.globe-info-close:hover { color: var(--sky); }
+/* Plain-text hover tooltip globe.gl renders near the cursor on point hover
+   (library class name: float-tooltip-kap). */
+.float-tooltip-kap {
+  background: #0a1520 !important; color: #e4edf4 !important;
+  border: 1px solid #1c3a4d !important;
+  font-size: 11px !important; padding: 4px 8px !important;
+}
 .map-legend {
   position: static !important;
   flex: 0 0 auto;
@@ -1179,6 +1200,13 @@ body{background:#000;color:#e4edf5}
   color: var(--sky); font-size: 11px; cursor: pointer; text-decoration: underline;
 }
 
+/* ---- Popup "who owns this IP" external lookup link ---- */
+.popup-whois-link {
+  display: inline-block; margin-top: 4px;
+  color: #38e0ff; font-size: 11px; text-decoration: underline;
+}
+.popup-whois-link:hover { color: #6fe9ff; }
+
 /* ---- Cluster bubbles recolored to the 3-color palette (no green/yellow/orange) ---- */
 .marker-cluster-small { background-color: rgba(34, 195, 240, .35); }
 .marker-cluster-small div { background-color: rgba(34, 195, 240, .65); color: #04131c; }
@@ -1207,3 +1235,102 @@ body { zoom: 1.18; }
 .sidebar.collapsed .collapse-btn { position: static; margin: 0 auto 10px; transform: rotate(180deg); }
 .sidebar.collapsed .nav-item { justify-content: center; padding: 0; gap: 0; }
 .sidebar.collapsed .nav-item span:first-child { width: auto; font-size: 19px; }
+
+/* ===== Aesthetic upgrade pass: richer "aurora glass" accent + depth =====
+   The flat black + single indigo look read a bit plain for a showcase/demo
+   piece. This block only ADDS a second accent color (teal-cyan + violet)
+   and some depth (glow, glass blur, gradient text/edges) on top of
+   everything above — nothing structural changes and no class was removed,
+   so deleting this whole block reverts cleanly to the flatter look. */
+:root {
+  --aurora-cyan: #22e6d8;
+  --aurora-violet: #8b6bff;
+  --aurora-glow-cyan: rgba(34, 230, 216, .22);
+  --aurora-glow-violet: rgba(139, 107, 255, .22);
+}
+
+/* Soft ambient glow fixed behind the whole app — depth instead of flat black. */
+.app-shell { position: relative; }
+.app-shell::before {
+  content: ""; position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  background:
+    radial-gradient(900px circle at 6% -8%, var(--aurora-glow-violet), transparent 60%),
+    radial-gradient(900px circle at 102% 8%, var(--aurora-glow-cyan), transparent 55%);
+  opacity: .5;
+}
+.sidebar, .main-content { position: relative; z-index: 1; }
+
+/* Brand mark + name: gradient fill instead of flat lime-green */
+.brand-mark {
+  background: linear-gradient(135deg, var(--aurora-cyan), var(--aurora-violet));
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 0 10px var(--aurora-glow-violet));
+}
+.brand strong {
+  background: linear-gradient(90deg, #f2f6ff, var(--aurora-cyan));
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+
+/* Glass cards: gradient top edge + soft blur + deeper, colored shadow */
+.stat-card, .panel {
+  background: linear-gradient(160deg, rgba(16,26,38,.88), rgba(8,14,22,.92));
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(139,107,255,.16);
+  box-shadow: 0 10px 28px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.03);
+  position: relative;
+  overflow: hidden;
+  transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease;
+}
+.stat-card::before, .panel::before {
+  content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px;
+  background: linear-gradient(90deg, var(--aurora-cyan), var(--aurora-violet));
+  opacity: .85;
+}
+.stat-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(139,107,255,.4);
+  box-shadow: 0 16px 34px rgba(0,0,0,.55), 0 0 22px rgba(139,107,255,.14);
+}
+
+/* Stat icons: circular glass chips with a tinted glow instead of a bare glyph */
+.stat-icon {
+  display: inline-grid; place-items: center;
+  width: 28px; height: 28px; border-radius: 50%;
+  background: rgba(255,255,255,.04);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.07);
+}
+.stat-icon.orange { box-shadow: inset 0 0 0 1px rgba(255,155,74,.4), 0 0 14px rgba(255,155,74,.2); }
+.stat-icon.pink   { box-shadow: inset 0 0 0 1px rgba(230,75,157,.4), 0 0 14px rgba(230,75,157,.2); }
+.stat-icon.yellow { box-shadow: inset 0 0 0 1px rgba(213,232,59,.4), 0 0 14px rgba(213,232,59,.2); }
+.stat-icon.aqua   { box-shadow: inset 0 0 0 1px rgba(53,214,203,.4), 0 0 14px rgba(53,214,203,.2); }
+
+/* Stat numbers: gradient text, a touch larger, for more visual weight */
+.stat-bottom strong {
+  font-size: 26px;
+  background: linear-gradient(90deg, var(--aurora-cyan), var(--aurora-violet));
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+
+/* Sidebar nav: gradient-tinted hover/active with a glowing left accent bar,
+   instead of the flat bordered box */
+.nav-item { border-left: 2px solid transparent; }
+.nav-item:hover, .nav-item.active {
+  background: linear-gradient(90deg, rgba(139,107,255,.16), transparent) !important;
+  border-color: transparent !important;
+  border-left-color: var(--aurora-violet) !important;
+  box-shadow: none !important;
+}
+.nav-item.active span:first-child { filter: drop-shadow(0 0 6px var(--aurora-violet)); }
+
+/* Search bar: soft focus ring instead of nothing happening on focus */
+.search-wrap { transition: border-color .15s ease, box-shadow .15s ease; }
+.search-wrap:focus-within {
+  border-color: var(--aurora-violet);
+  box-shadow: 0 0 0 3px rgba(139,107,255,.15);
+}
+
+/* Map panel: faint duo-tone edge glow so it matches the rest of the page */
+.map-panel { box-shadow: 0 10px 32px rgba(0,0,0,.5), 0 0 0 1px rgba(34,230,216,.08); }
+
+/* Scrollbar recolored to the new duo-tone accent */
+::-webkit-scrollbar-thumb { background: linear-gradient(var(--aurora-cyan), var(--aurora-violet)); }
