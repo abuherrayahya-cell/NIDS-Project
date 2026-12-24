@@ -20,31 +20,18 @@
        on screen before login is confirmed; script.js hides it only once a
        token has actually been verified against the API. -->
   <div class="login-overlay" id="loginOverlay">
-    <div class="login-stack">
-      <form class="login-card" id="loginForm">
-        <div class="login-brand"><span class="brand-mark">⬟</span><span class="brand-text"><strong>AI NIDS</strong><small>by Cyber Net</small></span></div>
-        <h2>Sign in</h2>
-        <label>Username<input type="text" id="loginUsername" autocomplete="username" required /></label>
-        <label>Password<input type="password" id="loginPassword" autocomplete="current-password" required /></label>
-        <div class="login-error" id="loginError"></div>
-        <button type="submit" id="loginSubmit">Log in</button>
-      </form>
-      <!-- Logging in needs live_bridge_v5.py (the main API) already running,
-           which is exactly what this box is for — it talks to the separate
-           always-on launcher (nids_launcher.py, a different port, no login
-           needed) so the engine can be started from right here, before you
-           can even log in. Duplicated (via shared classes, not ids) on the
-           Sensors page for after you're logged in too. -->
-      <div class="login-engine-box">
-        <div class="login-engine-heading">Can't log in because the engine isn't running? <span class="engine-subtitle">CHECKING LAUNCHER…</span></div>
-        <div class="engine-status-row">
-          <span class="engine-status-text">Checking…</span>
-          <button class="text-button engine-start-btn" type="button">▶ Start Engine</button>
-          <button class="text-button engine-stop-btn" type="button">■ Stop Engine</button>
-          <button class="text-button engine-refresh-btn" type="button">↻ Refresh</button>
-        </div>
-      </div>
-    </div>
+    <form class="login-card" id="loginForm">
+      <div class="login-brand"><span class="brand-mark">⬟</span><span class="brand-text"><strong>AI NIDS</strong><small>by Cyber Net</small></span></div>
+      <h2>Sign in</h2>
+      <label>Username<input type="text" id="loginUsername" autocomplete="username" required /></label>
+      <label>Password<input type="password" id="loginPassword" autocomplete="current-password" required /></label>
+      <div class="login-error" id="loginError"></div>
+      <button type="submit" id="loginSubmit">Log in</button>
+      <!-- Logging in needs live_bridge_v5.py (the main API) already running.
+           No in-browser "Start Engine" button anymore — run it manually
+           first (e.g. from VS Code), same as before the web launcher. -->
+      <p class="login-hint">Make sure <code>live_bridge_v5.py</code> is running first.</p>
+    </form>
   </div>
   <div class="app-shell">
     <aside class="sidebar">
@@ -241,16 +228,6 @@
       </section>
 
       <section class="page hidden" id="page-Sensors">
-        <article class="panel">
-          <div class="panel-heading"><b>Engine Control</b><span class="panel-subtitle engine-subtitle">CHECKING LAUNCHER…</span></div>
-          <p class="incident-description" style="padding:16px">Starts/stops live_bridge_v5.py (the capture + AI engine) through a small always-on helper, nids_launcher.py, so you don't have to open a terminal each time. The helper must already be running — see the setup notes at the bottom of nids_launcher.py (one-time, ~2 minutes). The same control is also on the login screen, since logging in needs the engine already running.</p>
-          <div class="incident-description" style="padding:0 16px 16px;display:flex;align-items:center;gap:14px;flex-wrap:wrap">
-            <span class="engine-status-text">Checking…</span>
-            <button class="text-button engine-start-btn" type="button">▶ Start Engine</button>
-            <button class="text-button engine-stop-btn" type="button">■ Stop Engine</button>
-            <button class="text-button engine-refresh-btn" type="button">↻ Refresh</button>
-          </div>
-        </article>
         <article class="panel posture-panel">
           <div class="panel-heading"><b>Sensors</b><span class="panel-subtitle">LIVE ENGINE STATUS — NOT SIMULATED</span></div>
           <div class="posture-grid" id="sensorGrid">

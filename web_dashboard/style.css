@@ -786,20 +786,14 @@ tbody tr:hover {
   background: radial-gradient(circle at 50% 30%, #0b1826, #03090e 70%);
 }
 .login-overlay.hidden { display: none; }
-.login-stack { display: flex; flex-direction: column; gap: 16px; align-items: stretch; width: min(360px, calc(100% - 48px)); }
 .login-card {
-  width: 100%;
+  width: min(360px, calc(100% - 48px));
   background: #0a1520; border: 1px solid #1c3a4d; border-radius: 12px;
   padding: 32px 28px; box-shadow: 0 20px 60px rgba(0,0,0,.5);
   display: flex; flex-direction: column; gap: 14px;
 }
-.login-engine-box {
-  background: #0a1520; border: 1px solid #1c3a4d; border-radius: 12px;
-  padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;
-}
-.login-engine-heading { color: #9fb4c2; font-size: 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.login-engine-box .engine-status-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; color: #cfe8f5; }
-.login-engine-box .text-button { border: 1px solid #1c3a4d; border-radius: 6px; padding: 4px 9px; }
+.login-hint { color: #7793a5; font-size: 12px; margin: 0; text-align: center; }
+.login-hint code { color: #9fb4c2; }
 .login-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
 .login-brand .brand-mark { font-size: 22px; color: var(--sky); }
 .login-brand .brand-text strong { display: block; color: #e4edf4; font-size: 15px; }
