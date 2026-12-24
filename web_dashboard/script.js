@@ -206,12 +206,15 @@ function renderIncident(item) {
 
 // --- Real, interactive 3D globe (globe.gl, built on Three.js) ---
 // A genuine rotatable 3D Earth — drag to orbit in any direction (including
-// straight over the pole), scroll to zoom — instead of a flat 2D map.
-// Continents are drawn as polygons from a bundled land-110m GeoJSON
-// (vendor/globe.gl/land-110m.geo.json, pre-converted from the world-atlas
-// npm package), so no map-tile server and no photographic Earth texture is
-// ever fetched at runtime — this works fully offline too. Every pin is a
-// real geolocation result for a real IP seen in the detection history.
+// straight over the pole), scroll to zoom — instead of a flat 2D map. The
+// globe's surface is a real NASA night-lights photo (earth-night.jpg,
+// bundled from the three-globe package's own example assets — a real
+// satellite-derived image, not a stylized drawing), with each country's
+// border traced on top in a thin glowing line for that "cyber overlay"
+// look. Nothing is fetched from the network at runtime — the image and the
+// bundled countries-110m GeoJSON (pre-converted from the world-atlas npm
+// package) both ship locally, so this works fully offline too. Every pin is
+// a real geolocation result for a real IP seen in the detection history.
 // Private IPs are never sent anywhere and never plotted (they can't be
 // geolocated). Note: unlike the old flat map, a pin on the far side of the
 // globe is hidden until you rotate to it — a deliberate trade-off of going
@@ -231,10 +234,10 @@ function initMap() {
   const container = document.getElementById("threatGlobe");
   globeWorld = Globe()(container)
     .backgroundColor("rgba(0,0,0,0)")
+    .globeImageUrl("vendor/globe.gl/earth-night.jpg")
     .showAtmosphere(true)
     .atmosphereColor("#3a6fd8")
     .atmosphereAltitude(0.18)
-    .showGraticules(true)
     .pointLat("lat").pointLng("lng")
     .pointColor("color")
     .pointAltitude(0.012)
@@ -248,13 +251,6 @@ function initMap() {
     .arcStroke(0.6)
     .arcAltitude(0.25)
     .arcsData([]);
-  // Darken the default globe material to match the dashboard's near-black
-  // theme — globeMaterial() with no args returns the *live* material object
-  // (globe.gl doesn't expose a global THREE, so this is the supported way
-  // to tweak it, rather than constructing a new THREE.Material ourselves).
-  const mat = globeWorld.globeMaterial();
-  mat.color.set("#050a10");
-  mat.shininess = 4;
   globeWorld.pointOfView({ lat: 20, lng: 10, altitude: 2.5 }, 0);
 
   const resizeGlobe = () => globeWorld.width(container.clientWidth).height(container.clientHeight);
@@ -262,13 +258,16 @@ function initMap() {
   window.addEventListener("resize", resizeGlobe);
   globeWorld.__resize = resizeGlobe; // called again after sidebar-collapse/page-switch transitions
 
-  fetch("vendor/globe.gl/land-110m.geo.json").then(r => r.json()).then(geo => {
+  // Country borders traced on top of the real texture in a thin glowing
+  // line (fully transparent cap/side — only the stroke shows — so the real
+  // photo underneath stays visible) for that "cyber data overlay" look.
+  fetch("vendor/globe.gl/countries-110m.geo.json").then(r => r.json()).then(geo => {
     globeWorld
       .polygonsData(geo.features)
-      .polygonCapColor(() => "#0f2a4a")
-      .polygonSideColor(() => "rgba(15,42,74,0.6)")
-      .polygonStrokeColor(() => "#1c3a56")
-      .polygonAltitude(0.006);
+      .polygonCapColor(() => "rgba(0,0,0,0)")
+      .polygonSideColor(() => "rgba(0,0,0,0)")
+      .polygonStrokeColor(() => "rgba(56,224,255,0.55)")
+      .polygonAltitude(0.002);
   }).catch(() => {});
 
   const fitBtn = $("#mapFitAll");
