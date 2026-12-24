@@ -22,6 +22,7 @@ import atexit
 import csv
 import datetime
 import io
+import ipaddress
 import secrets
 import shutil
 import sqlite3
@@ -66,6 +67,15 @@ ATTACK_CONFIDENCE_THRESHOLD = 78.0  # an "Attack" prediction below this confiden
 # plaintext password checked in this file), not production-grade auth.
 DASHBOARD_USERNAME = "admin"
 DASHBOARD_PASSWORD = "admin"
+
+# --- Real firewall blocking (Actions page) ------------------------------
+# Uses the built-in Windows Firewall via `netsh advfirewall` - no extra
+# library needed, but this process itself must be run from an elevated
+# ("Run as Administrator") terminal, or every block/unblock call fails with
+# an access-denied error (reported honestly through /api/sensor and
+# /api/blocklist rather than silently doing nothing). Windows-only: netsh
+# does not exist on Linux/macOS, which is detected and reported too.
+FIREWALL_RULE_PREFIX = "AI_NIDS_BLOCK_"
 # ==========================================================================
 
 FEATURE_NAMES = [
@@ -119,6 +129,76 @@ capture_status = {"running": False, "error": None, "interface": INTERFACE}
 # ts, dst, dst_port, service, is_error (True if flag was S0/REJ).
 history = deque(maxlen=HISTORY_MAXLEN)
 history_lock = threading.Lock()
+
+
+# ----------------------------------------------------------------- firewall
+# Manual, click-to-block action from the Actions page (not automatic on
+# every Attack verdict - auto-blocking on a model's verdict risks locking
+# out real traffic on a false positive, so a person decides).
+FIREWALL_AVAILABLE = shutil.which("netsh") is not None
+firewall_lock = threading.Lock()
+blocked_ips: dict[str, dict] = {}  # ip -> {"blocked_at": iso str, "last_error": str | None}
+
+
+def _validate_blockable_ip(ip: str) -> str | None:
+    """Returns an error message if `ip` must not be blocked, else None."""
+    try:
+        obj = ipaddress.ip_address(ip)
+    except ValueError:
+        return "Not a valid IP address."
+    if obj.is_private or obj.is_loopback or obj.is_link_local or obj.is_multicast or obj.is_unspecified or obj.is_reserved:
+        return "Refusing to block a private/local/reserved address - this could lock out your own network."
+    return None
+
+
+def _run_netsh(args: list) -> tuple:
+    try:
+        result = subprocess.run(["netsh", *args], capture_output=True, text=True, timeout=10)
+        if result.returncode != 0:
+            return False, (result.stderr or result.stdout or f"netsh exited with code {result.returncode}").strip()
+        return True, ""
+    except FileNotFoundError:
+        return False, "netsh was not found - Windows Firewall blocking only works on Windows."
+    except Exception as e:
+        return False, str(e)
+
+
+def block_ip(ip: str) -> tuple:
+    err = _validate_blockable_ip(ip)
+    if err:
+        return False, err
+    if not FIREWALL_AVAILABLE:
+        return False, "netsh (Windows Firewall) is not available on this machine."
+    rule = f"{FIREWALL_RULE_PREFIX}{ip}"
+    ok_in, err_in = _run_netsh(["advfirewall", "firewall", "add", "rule",
+                                 f"name={rule}_IN", "dir=in", "action=block", f"remoteip={ip}"])
+    ok_out, err_out = _run_netsh(["advfirewall", "firewall", "add", "rule",
+                                   f"name={rule}_OUT", "dir=out", "action=block", f"remoteip={ip}"])
+    if ok_in or ok_out:
+        with firewall_lock:
+            blocked_ips[ip] = {
+                "blocked_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+                "last_error": None if (ok_in and ok_out) else (err_in or err_out),
+            }
+        return True, (err_in or err_out or "")
+    return False, err_in or err_out or "Unknown netsh failure."
+
+
+def unblock_ip(ip: str) -> tuple:
+    rule = f"{FIREWALL_RULE_PREFIX}{ip}"
+    ok_in, err_in = _run_netsh(["advfirewall", "firewall", "delete", "rule", f"name={rule}_IN"])
+    ok_out, err_out = _run_netsh(["advfirewall", "firewall", "delete", "rule", f"name={rule}_OUT"])
+    not_found = lambda err: "no rules match" in err.lower()
+    in_clear = ok_in or not_found(err_in)
+    out_clear = ok_out or not_found(err_out)
+    if in_clear and out_clear:
+        with firewall_lock:
+            blocked_ips.pop(ip, None)
+        return True, ""
+    with firewall_lock:
+        if ip in blocked_ips:
+            blocked_ips[ip]["last_error"] = err_in or err_out
+    return False, err_in or err_out or "Unknown netsh failure."
 
 
 # ------------------------------------------------------------------ database
@@ -646,7 +726,43 @@ def api_sensor():
         "host": HOST, "port": PORT,
         "attack_confidence_threshold": ATTACK_CONFIDENCE_THRESHOLD,
         "flow_timeout_seconds": FLOW_TIMEOUT_SECONDS,
+        "firewall_available": FIREWALL_AVAILABLE,
+        "blocked_ip_count": len(blocked_ips),
     })
+
+
+@app.get("/api/blocklist")
+@require_login
+def api_blocklist():
+    with firewall_lock:
+        items = [{"ip": ip, **info} for ip, info in blocked_ips.items()]
+    return jsonify({"items": items, "firewall_available": FIREWALL_AVAILABLE})
+
+
+@app.post("/api/block")
+@require_login
+def api_block():
+    body = request.get_json(silent=True) or {}
+    ip = str(body.get("ip", "")).strip()
+    if not ip:
+        return jsonify({"error": "Missing 'ip'."}), 400
+    ok, err = block_ip(ip)
+    if not ok:
+        return jsonify({"error": err}), 400
+    return jsonify({"ok": True, "ip": ip, "warning": err or None})
+
+
+@app.post("/api/unblock")
+@require_login
+def api_unblock():
+    body = request.get_json(silent=True) or {}
+    ip = str(body.get("ip", "")).strip()
+    if not ip:
+        return jsonify({"error": "Missing 'ip'."}), 400
+    ok, err = unblock_ip(ip)
+    if not ok:
+        return jsonify({"error": err}), 400
+    return jsonify({"ok": True, "ip": ip})
 
 
 def main() -> None:

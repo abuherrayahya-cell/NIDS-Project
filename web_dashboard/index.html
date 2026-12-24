@@ -179,8 +179,8 @@
 
       <section class="page hidden" id="page-Actions">
         <article class="panel">
-          <div class="panel-heading"><b>Actions</b><span class="panel-subtitle">LOCAL WATCHLIST — NOT CONNECTED TO A FIREWALL</span></div>
-          <p class="incident-description" style="padding:16px">This project has no firewall or network-blocking integration. "Add to watchlist" below only saves a note in this browser (localStorage) — it does not block any traffic. Treat this as a reviewer workflow aid, not an active defense.</p>
+          <div class="panel-heading"><b>Actions</b><span class="panel-subtitle" id="actionsSubtitle">WINDOWS FIREWALL — REAL BLOCKING</span></div>
+          <p class="incident-description" style="padding:16px" id="actionsDescription">"Block" below adds two real Windows Firewall rules (inbound + outbound) for that IP via <code>netsh advfirewall</code> — it actually drops that IP's traffic on this machine. live_bridge_v5.py must run in an elevated ("Run as Administrator") terminal, or blocking will fail with an honest error here.</p>
           <div class="table-scroll">
             <table>
               <thead><tr><th>Attacker IP</th><th>Alerts</th><th>Last Active</th><th>Status</th><th>Action</th></tr></thead>
@@ -267,7 +267,7 @@
               <tbody id="integrationsTable">
                 <tr><td>TShark / Wireshark capture</td><td id="intCaptureStatus">—</td><td>This is the actual packet-capture engine feeding the model.</td></tr>
                 <tr><td>AI model (scikit-learn)</td><td id="intModelStatus">—</td><td>Loaded once at startup; see Sensors for the model name.</td></tr>
-                <tr><td>Firewall / auto-block</td><td><span class="status-muted">Not integrated</span></td><td>No connection to any firewall exists in this project.</td></tr>
+                <tr><td>Firewall blocking (Windows Firewall)</td><td id="intFirewallStatus">—</td><td id="intFirewallDetail">—</td></tr>
                 <tr><td>SIEM / email / Slack alerts</td><td><span class="status-muted">Not integrated</span></td><td>Detections are only available via this dashboard and the SQLite log.</td></tr>
                 <tr><td>GeoIP lookup (dashboard map)</td><td><span class="severity medium">Client-side, best-effort</span></td><td>Public IPs are geolocated in your browser via ipapi.co; private IPs cannot be geolocated.</td></tr>
               </tbody>

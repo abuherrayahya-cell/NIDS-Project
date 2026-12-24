@@ -1,8 +1,9 @@
 /* Interceptor live dashboard — consumes the real Flask API (live_bridge_v5.py).
    Every number on every page comes from /api/* ; nothing here is simulated.
-   The exceptions are clearly labeled in the UI: the Actions watchlist (a
-   browser-only note, not a real firewall block) and the map's pin placement
-   (lat/long based, approximate against the stylized illustration). */
+   The one approximation left is the map's pin placement (lat/long based,
+   approximate against the stylized illustration) — the Actions page's
+   "Block" button is a real Windows Firewall rule via netsh, not a local
+   note. */
 
 const API_BASE = "http://127.0.0.1:5000";
 const REFRESH_INTERVAL_MS = 3000;
@@ -728,37 +729,65 @@ async function loadThreats() {
 }
 
 // ---------------------------------------------------------------- Actions page
-function getWatchlist() {
-  try { return JSON.parse(localStorage.getItem("interceptor_watchlist") || "[]"); }
-  catch { return []; }
-}
-function setWatchlist(list) {
-  localStorage.setItem("interceptor_watchlist", JSON.stringify(list));
-}
 async function loadActions() {
   const tbody = $("#actionsTable");
+  const subtitleEl = $("#actionsSubtitle");
+  const descEl = $("#actionsDescription");
   try {
-    const payload = await getJSON(`${API_BASE}/api/threats`);
-    const watchlist = getWatchlist();
-    if (!payload.items.length) {
+    const [threats, blocklist] = await Promise.all([
+      getJSON(`${API_BASE}/api/threats`),
+      getJSON(`${API_BASE}/api/blocklist`),
+    ]);
+    if (subtitleEl) {
+      subtitleEl.textContent = blocklist.firewall_available
+        ? "WINDOWS FIREWALL — REAL BLOCKING"
+        : "WINDOWS FIREWALL — UNAVAILABLE ON THIS MACHINE";
+    }
+    if (descEl && !blocklist.firewall_available) {
+      descEl.textContent = "netsh (Windows Firewall) was not found on this machine, so blocking is disabled here — this feature only works when live_bridge_v5.py runs on Windows.";
+    }
+    const blockedMap = new Map(blocklist.items.map(b => [b.ip, b]));
+    if (!threats.items.length) {
       tbody.innerHTML = '<tr><td colspan="5" class="empty-state">No attacker IPs recorded yet.</td></tr>';
       return;
     }
-    tbody.innerHTML = payload.items.slice(0, 30).map(item => {
-      const watched = watchlist.includes(item.source);
+    tbody.innerHTML = threats.items.slice(0, 30).map(item => {
+      const blocked = blockedMap.get(item.source);
+      let statusHtml, actionHtml;
+      if (blocked && !blocked.last_error) {
+        statusHtml = `<span class="severity low">Blocked${blocked.blocked_at ? " · " + formatTime(blocked.blocked_at) : ""}</span>`;
+        actionHtml = `<button class="text-button block-toggle" data-action="unblock">Unblock</button>`;
+      } else if (blocked && blocked.last_error) {
+        statusHtml = `<span class="severity high">Block failed</span>`;
+        actionHtml = `<button class="text-button block-toggle" data-action="block">Retry block</button>`;
+      } else {
+        statusHtml = `<span class="status-muted">Not blocked</span>`;
+        actionHtml = `<button class="text-button block-toggle" data-action="block">Block</button>`;
+      }
       return `<tr data-ip="${item.source}">
         <td class="ip">${item.source}</td><td>${item.alerts}</td><td>${formatTime(item.last_seen)}</td>
-        <td><span class="watchlist-chip ${watched ? "active" : ""}">${watched ? "On local watchlist" : "Not watched"}</span></td>
-        <td><button class="text-button watch-toggle">${watched ? "Remove" : "Add to watchlist (local only)"}</button></td>
+        <td>${statusHtml}</td><td>${actionHtml}</td>
       </tr>`;
     }).join("");
-    $$(".watch-toggle", tbody).forEach(btn => btn.addEventListener("click", () => {
+    $$(".block-toggle", tbody).forEach(btn => btn.addEventListener("click", async () => {
       const ip = btn.closest("tr").dataset.ip;
-      let list = getWatchlist();
-      if (list.includes(ip)) { list = list.filter(x => x !== ip); toast(`${ip} removed from local watchlist`); }
-      else { list.push(ip); toast(`${ip} added to local watchlist (browser-only note)`); }
-      setWatchlist(list);
-      loadActions();
+      const action = btn.dataset.action;
+      btn.disabled = true;
+      try {
+        const res = await fetch(`${API_BASE}/api/${action}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
+          body: JSON.stringify({ ip }),
+        });
+        if (res.status === 401) { showLoginOverlay("Session expired — please log in again."); return; }
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) toast(data.error || `Failed to ${action} ${ip}`);
+        else toast(action === "block" ? `${ip} blocked on Windows Firewall` : `${ip} unblocked`);
+      } catch {
+        toast("Cannot reach the API.");
+      } finally {
+        loadActions();
+      }
     }));
   } catch (e) {
     tbody.innerHTML = '<tr><td colspan="5" class="empty-state">Cannot reach the Flask API.</td></tr>';
@@ -824,14 +853,31 @@ async function loadIntegrations() {
   const s = await loadSensors().catch(() => null);
   const capEl = $("#intCaptureStatus");
   const modEl = $("#intModelStatus");
+  const fwStatusEl = $("#intFirewallStatus");
+  const fwDetailEl = $("#intFirewallDetail");
   if (s) {
     capEl.innerHTML = s.capture_running
       ? '<span class="severity low">Running</span>'
       : `<span class="severity high">Stopped${s.capture_error ? ": " + s.capture_error : ""}</span>`;
     modEl.innerHTML = `<span class="severity low">Loaded (${s.model_name})</span>`;
+
+    // Honest status for the Windows Firewall blocking feature (Actions page)
+    // — distinguishes "no OS support here" from "blocked IPs right now".
+    if (!s.firewall_available) {
+      fwStatusEl.innerHTML = '<span class="status-muted">Unavailable</span>';
+      fwDetailEl.textContent = "netsh was not found — this feature only works when live_bridge_v5.py runs on Windows.";
+    } else if (s.blocked_ip_count > 0) {
+      fwStatusEl.innerHTML = '<span class="severity low">Active</span>';
+      fwDetailEl.textContent = `${s.blocked_ip_count} IP${s.blocked_ip_count === 1 ? "" : "s"} currently blocked. Manage them from the Actions page.`;
+    } else {
+      fwStatusEl.innerHTML = '<span class="severity low">Ready</span>';
+      fwDetailEl.textContent = "Windows Firewall is reachable via netsh. No IPs blocked yet — use the Actions page.";
+    }
   } else {
     capEl.innerHTML = '<span class="severity high">Unreachable</span>';
     modEl.innerHTML = '<span class="severity high">Unknown</span>';
+    fwStatusEl.innerHTML = '<span class="severity high">Unreachable</span>';
+    fwDetailEl.textContent = "—";
   }
 }
 
