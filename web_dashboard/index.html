@@ -16,6 +16,19 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
+  <!-- Visible by default (no "hidden" class) so the dashboard never flashes
+       on screen before login is confirmed; script.js hides it only once a
+       token has actually been verified against the API. -->
+  <div class="login-overlay" id="loginOverlay">
+    <form class="login-card" id="loginForm">
+      <div class="login-brand"><span class="brand-mark">⬟</span><span class="brand-text"><strong>AI NIDS</strong><small>by Cyber Net</small></span></div>
+      <h2>Sign in</h2>
+      <label>Username<input type="text" id="loginUsername" autocomplete="username" required /></label>
+      <label>Password<input type="password" id="loginPassword" autocomplete="current-password" required /></label>
+      <div class="login-error" id="loginError"></div>
+      <button type="submit" id="loginSubmit">Log in</button>
+    </form>
+  </div>
   <div class="app-shell">
     <aside class="sidebar">
       <a class="brand" href="#" aria-label="AI NIDS home">
@@ -43,7 +56,7 @@
         <div class="search-wrap"><span>⌕</span><input id="globalSearch" type="search" placeholder="Search alerts, IPs, threats..." /></div>
         <div class="top-actions">
           <span class="api-status" id="apiStatus"><i></i> API CONNECTING</span>
-          <a class="export-link" href="http://127.0.0.1:5000/api/export" target="_blank" rel="noopener">⇩ Export CSV</a>
+          <button class="export-link" id="exportCsvBtn" type="button">⇩ Export CSV</button>
           <button class="admin-pill" id="adminToggle">◉ &nbsp; ADMIN MODE</button>
           <button class="user-menu"><span class="avatar">A</span><span><b>Admin User</b><small>admin@interceptor.io</small></span><span>⌄</span></button>
         </div>
@@ -265,12 +278,12 @@
 
       <section class="page hidden" id="page-Users">
         <article class="panel table-panel">
-          <div class="panel-heading"><b>Users</b><span class="panel-subtitle">SINGLE LOCAL ADMIN — NO MULTI-USER SYSTEM</span></div>
-          <p class="incident-description" style="padding:16px">This project has no user database or authentication system. The account below is a fixed display value, not a real login.</p>
+          <div class="panel-heading"><b>Users</b><span class="panel-subtitle">SINGLE FIXED ADMIN ACCOUNT — NO USER DATABASE</span></div>
+          <p class="incident-description" style="padding:16px">This project has one shared admin login — a username/password pair checked against fixed values in live_bridge_v5.py — not a full multi-user system with a database.</p>
           <div class="table-scroll">
             <table>
-              <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th></tr></thead>
-              <tbody><tr><td>Admin User</td><td>admin@interceptor.io</td><td>Owner</td><td><span class="severity low">Local session</span></td></tr></tbody>
+              <thead><tr><th>Username</th><th>Role</th><th>Status</th><th>Action</th></tr></thead>
+              <tbody><tr><td id="usersUsername">admin</td><td>Owner</td><td><span class="severity low">Logged in</span></td><td><button class="text-button" id="logoutBtn" type="button">Log out</button></td></tr></tbody>
             </table>
           </div>
         </article>
